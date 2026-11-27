@@ -307,9 +307,19 @@ export class WhatsAppClient {
   private async onClose(update: Partial<ConnectionState>): Promise<void> {
     const { DisconnectReason } = loadBaileys();
     const code = statusCodeOf(update.lastDisconnect?.error);
-    const registered = Boolean(this.auth?.state.creds.registered);
+    const creds = this.auth?.state.creds;
+    // Not `creds.registered`: Baileys sets that only for pairing-code links and
+    // leaves it false forever after a QR scan, which made every ordinary network
+    // drop of a QR-linked session look like an abandoned link and wiped it.
+    // A link is unfinished exactly while we are still linking; a session with no
+    // identity (`me`) has nothing to resume.
+    const linking = this.status === 'linking';
+    const resumable = !linking && Boolean(creds?.me?.id);
     this.sock = null;
-    log.info({ code, registered, status: this.status }, 'whatsapp connection closed');
+    log.info(
+      { code, registered: Boolean(creds?.registered), linking, resumable, status: this.status },
+      'whatsapp connection closed',
+    );
 
     if (code === DisconnectReason.restartRequired) {
       // Expected right after the phone confirms a link: reopen with the new keys.
@@ -326,11 +336,10 @@ export class WhatsAppClient {
       await this.forget('WhatsApp refused this account. It may be banned or restricted.');
       return;
     }
-    if (!registered) {
-      // Linking ended without the phone confirming it: the codes ran out.
-      await this.forget(
-        this.status === 'linking' ? 'The code expired before it was used. Start again.' : null,
-      );
+    if (!resumable) {
+      // Linking ended without the phone confirming it (the codes ran out), or
+      // there is no linked identity to reconnect with.
+      await this.forget(linking ? 'The code expired before it was used. Start again.' : null);
       return;
     }
 
