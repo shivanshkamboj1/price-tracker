@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       host: true,
       // The SPA talks to /api on its own origin and Vite forwards to the API
+      allowedHosts: ['tracker.shivanshkamboj.tech'],
       // server, so cookies stay first-party in development exactly as in production.
       proxy: {
         '/api': {
