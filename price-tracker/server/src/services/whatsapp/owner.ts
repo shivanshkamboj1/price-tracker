@@ -65,9 +65,18 @@ export function startWhatsAppOwner(): { stop(): Promise<void> } {
     try {
       if (lock) {
         if (!(await lock.extend(LOCK_TTL_MS))) {
-          log.warn('lost the whatsapp owner lock; closing the connection here');
-          await resign(false);
-          return;
+          // Usually the lock simply lapsed because this process was paused past its
+          // TTL (the host slept: Node's timers stop, Redis's expiry clock does not),
+          // not because another worker took it. If nobody else holds it, take it
+          // straight back and keep the live connection instead of dropping it.
+          const regained = await acquireLock(lockKeys.whatsappOwner(), LOCK_TTL_MS);
+          if (!regained) {
+            log.warn('lost the whatsapp owner lock; closing the connection here');
+            await resign(false);
+            return;
+          }
+          lock = regained;
+          log.info('whatsapp owner lock lapsed and was re-acquired; keeping the connection');
         }
         await client?.publish();
       } else {
