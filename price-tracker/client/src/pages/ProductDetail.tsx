@@ -19,6 +19,7 @@ import {
   describeAlertRules,
   describeChannels,
   effectiveAlertRules,
+  formatBestOffer,
   formatDateTime,
   formatMoney,
   intervalLabel,
@@ -26,7 +27,18 @@ import {
 } from '../utils/format';
 import type { AlertRuleOverrides, DeliveryChannel, HistoryRange } from '../types';
 
-function Metric({ label, value, tone }: { label: string; value: string; tone?: 'good' | 'bad' }) {
+function Metric({
+  label,
+  value,
+  tone,
+  detail,
+}: {
+  label: string;
+  value: string;
+  tone?: 'good' | 'bad';
+  /** Small supporting line under the value. */
+  detail?: string | null;
+}) {
   return (
     <div>
       <dt className="text-2xs font-medium uppercase tracking-wider text-muted">{label}</dt>
@@ -37,6 +49,7 @@ function Metric({ label, value, tone }: { label: string; value: string; tone?: '
       >
         {value}
       </dd>
+      {detail && <dd className="tnum mt-0.5 text-xs font-medium text-good">{detail}</dd>}
     </div>
   );
 }
@@ -241,6 +254,7 @@ export function ProductDetailPage() {
             label="Current"
             value={formatMoney(product.currentPrice, product.currency)}
             tone={product.isBelowTarget ? 'good' : undefined}
+            detail={formatBestOffer(product)}
           />
           <Metric label="Target" value={formatMoney(product.targetPrice, product.currency)} />
           <Metric label="Lowest" value={formatMoney(stats.lowest ?? product.lowestPrice, product.currency)} />

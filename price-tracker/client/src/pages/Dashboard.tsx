@@ -5,7 +5,7 @@ import { EmptyState, ErrorState, Skeleton } from '../components/Feedback';
 import { Badge, MarketplaceBadge } from '../components/Badge';
 import { Button } from '../components/Button';
 import { dashboardApi } from '../services/endpoints';
-import { formatMoney, relativeTime } from '../utils/format';
+import { formatBestOffer, formatMoney, relativeTime } from '../utils/format';
 
 export function DashboardPage() {
   const statsQuery = useQuery({
@@ -143,6 +143,9 @@ export function DashboardPage() {
                     target {formatMoney(product.targetPrice, product.currency)}
                   </span>
                 </div>
+                {product.bestOfferPrice !== null && (
+                  <p className="tnum mt-0.5 text-xs font-medium text-good">{formatBestOffer(product)}</p>
+                )}
               </Link>
             ))}
           </div>

@@ -197,6 +197,11 @@ async function applySuccess(
   product.lastErrorAt = undefined;
   product.status = snapshot.availability === 'out_of_stock' && price === null ? 'unavailable' : 'active';
   product.nextCheckAt = nextCheckDate(product.checkInterval, now);
+  // Offers come and go between checks, so the latest reading always replaces
+  // the last one; no offer (or no price) clears it.
+  const bestOffer = price !== null ? snapshot.bestOffer : undefined;
+  product.bestOfferPrice = bestOffer?.price;
+  product.bestOfferLabel = bestOffer?.label;
 
   let priceChanged = false;
 
@@ -219,11 +224,16 @@ async function applySuccess(
       availability: snapshot.availability,
       source: snapshot.source,
       checkedAt: now,
-      metadata: { ...snapshot.metadata, jobId: options.jobId },
+      metadata: {
+        ...snapshot.metadata,
+        ...(bestOffer ? { bestOfferPrice: bestOffer.price, bestOfferLabel: bestOffer.label } : {}),
+        jobId: options.jobId,
+      },
     });
     log.info(
       {
         price,
+        bestOfferPrice: bestOffer?.price ?? null,
         previousPrice,
         priceChanged,
         // `deduplicated` means an identical reading inside HISTORY_DEDUPE_WINDOW_MIN.

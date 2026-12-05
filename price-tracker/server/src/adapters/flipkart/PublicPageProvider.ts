@@ -1,10 +1,25 @@
+import { MAX_VARIANTS } from '../../config/constants';
 import { env } from '../../config/env';
 import { logger } from '../../config/logger';
 import { AdapterError } from '../../utils/errors';
 import { detectCurrency, parsePriceToMinor } from '../../utils/money';
 import { HttpClient } from '../http/HttpClient';
-import { extractMetaProduct, extractStructuredProduct, firstAttr, firstText } from '../parsing';
-import type { FetchContext, ProductDataProvider, ProductIdentity, ProductSnapshot } from '../types';
+import {
+  decodeJsonString,
+  extractMetaProduct,
+  extractStructuredProduct,
+  firstAttr,
+  firstText,
+} from '../parsing';
+import type {
+  BestOffer,
+  FetchContext,
+  ProductDataProvider,
+  ProductIdentity,
+  ProductSnapshot,
+  VariantRef,
+} from '../types';
+import { normalizeFlipkartUrl } from './urls';
 
 /**
  * Reads the publicly reachable Flipkart product page.
@@ -18,6 +33,87 @@ const TITLE_SELECTORS = ['span.B_NuCI', 'h1 span', 'h1'];
 const PRICE_SELECTORS = ['div._30jeq3._16Jk6d', 'div._30jeq3', 'div._25b18c ._30jeq3'];
 const MRP_SELECTORS = ['div._3I9_wc._2p6lqe', 'div._3I9_wc'];
 const OUT_OF_STOCK_MARKERS = /sold out|out of stock|currently unavailable|coming soon/i;
+
+/** The page's pricing summary for the product: `{"fsp":…,"finalPrice":…,"mrp":…,"nepPrice":…}`. */
+const PRICING_SUMMARY = /"ppd":(\{[^{}]*\})/;
+/** The "Buy at ₹X" banner, as markup text or inside the page's JSON state. */
+const BUY_AT_TEXT = /Buy at\s*(?:₹|&#8377;|\\u20b9|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i;
+
+/**
+ * Flipkart's "Buy at ₹X" price: what the product costs once Flipkart applies
+ * the best bank, payment and coupon offers it has for it. Flipkart works this
+ * out itself (its "net effective price"), so we read it rather than add offers up.
+ *
+ * Exchange offers are not part of it. Returns null when there is no such price
+ * or it does not beat the listed price.
+ */
+export function extractFlipkartBestOffer(html: string, listedPrice: number): BestOffer | null {
+  let offerPrice: number | null = null;
+
+  const summary = PRICING_SUMMARY.exec(html)?.[1];
+  if (summary) {
+    try {
+      const nep = (JSON.parse(summary) as { nepPrice?: unknown }).nepPrice;
+      if (typeof nep === 'number' && nep > 0) offerPrice = parsePriceToMinor(nep);
+    } catch {
+      // Not the shape we expect; fall through to the banner text.
+    }
+  }
+  if (offerPrice === null) {
+    const banner = BUY_AT_TEXT.exec(html);
+    if (banner) offerPrice = parsePriceToMinor(banner[1]);
+  }
+
+  if (offerPrice === null || offerPrice >= listedPrice) return null;
+  return { price: offerPrice, label: 'with offers' };
+}
+
+/** A swatch's tracking data: `"contentType":"InStock:Variant","productId":"MOB…",…,"contentTitle":"Black"`. */
+const SWATCH_NAME = /"contentType":"\w+:Variant","productId":"([A-Z0-9]+)"[^{}]*?"contentTitle":"((?:[^"\\]|\\.)*)"/g;
+/** A swatch's link: `"url":"/…/p/itm…?pid=…","params":{…"isSwatch":true…}`. */
+const SWATCH_LINK = /"url":"((?:[^"\\]|\\.)*)","params":\{[^{}]*"isSwatch":true/g;
+/** The product the page is about (its FSN, which is the pid). */
+const PAGE_FSN = /"fsn":"([A-Z0-9]+)"/;
+
+/**
+ * The product's other variants, from the swatches on its page (colour,
+ * storage, size…). Each swatch links to its variant's page; the page itself
+ * carries no prices for them.
+ */
+export function extractFlipkartVariants(html: string, current: ProductIdentity): VariantRef[] {
+  const names = new Map<string, string>();
+  for (const [, pid, title] of html.matchAll(SWATCH_NAME)) {
+    const name = decodeJsonString(title ?? '').trim();
+    if (pid && name && !names.has(pid)) names.set(pid, name);
+  }
+
+  // The variant being viewed has a swatch too; it is not "another" variant.
+  const seen = new Set([current.externalProductId]);
+  const pageFsn = PAGE_FSN.exec(html)?.[1];
+  if (pageFsn) seen.add(pageFsn);
+
+  const variants: VariantRef[] = [];
+  for (const [, rawUrl] of html.matchAll(SWATCH_LINK)) {
+    if (variants.length >= MAX_VARIANTS) break;
+
+    let identity: ProductIdentity;
+    try {
+      const url = new URL(decodeJsonString(rawUrl ?? ''), 'https://www.flipkart.com');
+      identity = normalizeFlipkartUrl(url.toString());
+    } catch {
+      continue;
+    }
+    if (seen.has(identity.externalProductId)) continue;
+    seen.add(identity.externalProductId);
+
+    variants.push({
+      externalProductId: identity.externalProductId,
+      canonicalUrl: identity.canonicalUrl,
+      label: names.get(identity.externalProductId) ?? identity.externalProductId,
+    });
+  }
+  return variants;
+}
 
 export class FlipkartPublicPageProvider implements ProductDataProvider {
   readonly name = 'flipkart-public-page';
@@ -45,6 +141,7 @@ export class FlipkartPublicPageProvider implements ProductDataProvider {
     const priceText = firstText(res.body, PRICE_SELECTORS);
     const selectorPrice = parsePriceToMinor(priceText ?? null);
     const price = structured?.price ?? meta.price ?? selectorPrice;
+    const bestOffer = price === null ? null : extractFlipkartBestOffer(res.body, price);
 
     const title =
       structured?.title ??
@@ -81,6 +178,7 @@ export class FlipkartPublicPageProvider implements ProductDataProvider {
                 ? 'selector'
                 : null,
         price,
+        bestOfferPrice: bestOffer?.price ?? null,
         availability,
       },
       'parsed product page',
@@ -119,6 +217,8 @@ export class FlipkartPublicPageProvider implements ProductDataProvider {
           ['img._2r_T1I', 'src'],
         ]),
       price,
+      ...(bestOffer ? { bestOffer } : {}),
+      variants: extractFlipkartVariants(res.body, identity),
       currency: structured?.currency ?? meta.currency ?? detectCurrency(priceText ?? '₹'),
       availability,
       source: this.source,

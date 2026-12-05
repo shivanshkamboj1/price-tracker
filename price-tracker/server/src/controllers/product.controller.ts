@@ -127,6 +127,7 @@ export const compare = asyncHandler(async (req: Request, res: Response) => {
       targetPrice: dashboardMoney(row.targetPrice),
       lowestPrice: dashboardMoney(row.lowestPrice),
       highestPrice: dashboardMoney(row.highestPrice),
+      bestOfferPrice: dashboardMoney(row.bestOfferPrice),
     })),
   );
 });

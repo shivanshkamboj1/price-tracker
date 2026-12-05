@@ -47,6 +47,12 @@ export type AlertType = (typeof ALERT_TYPES)[number];
 /** Triggers beyond the target price, each switched on per account or per product. */
 export type SmartAlertType = Exclude<AlertType, 'target_reached'>;
 
+/**
+ * Most variants kept per product. Each one costs a page fetch to price, so a
+ * listing with dozens of sizes is cut to the first ones the page lists.
+ */
+export const MAX_VARIANTS = 12;
+
 /** Choices offered for the percentage-drop alert. 0 means off. */
 export const DROP_PERCENT_CHOICES = [0, 5, 10, 15, 20, 25, 30, 40, 50] as const;
 

@@ -8,6 +8,8 @@ export const QUEUE_NAMES = {
   notification: 'notification',
   /** Commands for the one worker that holds the WhatsApp connection. */
   whatsapp: 'whatsapp',
+  /** Background price lookups for a tracked product's other variants. */
+  variantLookup: 'variant-lookup',
 } as const;
 
 export interface PriceCheckJobData {
@@ -16,6 +18,17 @@ export interface PriceCheckJobData {
   marketplace: Marketplace;
   trigger: 'scheduled' | 'manual';
   /** Manual checks skip the response cache; scheduled ones may use it. */
+  bypassCache?: boolean;
+  enqueuedAt: string;
+}
+
+export interface VariantLookupJobData {
+  productId: string;
+  userId: string;
+  marketplace: Marketplace;
+  /** The variant's externalProductId. */
+  variantId: string;
+  /** Set by a user's "refresh": skip the response cache. */
   bypassCache?: boolean;
   enqueuedAt: string;
 }
@@ -58,6 +71,12 @@ export const notificationQueue = (): Queue<NotificationJobData> =>
 export const whatsappQueue = (): Queue<WhatsAppJobData> =>
   getQueue<WhatsAppJobData>(QUEUE_NAMES.whatsapp);
 
+export const variantLookupQueue = (): Queue<VariantLookupJobData> =>
+  getQueue<VariantLookupJobData>(QUEUE_NAMES.variantLookup);
+
+/** Attempts per variant lookup; retries wait 1, 2, 4, 8 then 16 minutes. */
+export const VARIANT_LOOKUP_ATTEMPTS = 6;
+
 /**
  * Enqueues a price check.
  *
@@ -89,6 +108,36 @@ export async function enqueuePriceCheck(
   );
 
   return jobId;
+}
+
+/**
+ * Queues one price lookup per variant.
+ *
+ * Without `refresh`, the job id is just the product and variant, so a variant
+ * already queued (or looked up in the last day) is not queued again by the next
+ * check. A refresh adds a one-minute bucket, so it always runs, once.
+ */
+export async function enqueueVariantLookups(
+  data: Omit<VariantLookupJobData, 'variantId' | 'enqueuedAt' | 'bypassCache'>,
+  variantIds: string[],
+  options: { refresh?: boolean } = {},
+): Promise<number> {
+  if (variantIds.length === 0) return 0;
+  const bucket = options.refresh ? `-r${Math.floor(Date.now() / 60_000)}` : '';
+  const enqueuedAt = new Date().toISOString();
+
+  await variantLookupQueue().addBulk(
+    variantIds.map((variantId) => ({
+      name: 'lookup',
+      data: { ...data, variantId, bypassCache: options.refresh ?? false, enqueuedAt },
+      opts: {
+        jobId: `vl-${data.productId}-${variantId}${bucket}`,
+        attempts: VARIANT_LOOKUP_ATTEMPTS,
+        backoff: { type: 'exponential', delay: 60_000 },
+      },
+    })),
+  );
+  return variantIds.length;
 }
 
 export async function enqueueNotification(

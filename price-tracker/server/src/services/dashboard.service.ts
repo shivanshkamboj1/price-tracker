@@ -165,6 +165,8 @@ export interface ComparisonRow {
   targetPrice: number;
   lowestPrice?: number;
   highestPrice?: number;
+  bestOfferPrice?: number;
+  bestOfferLabel?: string;
   currency: string;
   availability: string;
   lastCheckedAt?: Date;
@@ -195,7 +197,7 @@ export async function compareProducts(
 
   const products = await Product.find(filter)
     .select(
-      'title nickname marketplace imageUrl productUrl currentPrice targetPrice lowestPrice highestPrice currency availability lastCheckedAt comparisonGroup',
+      'title nickname marketplace imageUrl productUrl currentPrice targetPrice lowestPrice highestPrice bestOfferPrice bestOfferLabel currency availability lastCheckedAt comparisonGroup',
     )
     .sort({ currentPrice: 1 })
     .lean<IProduct[]>();
@@ -211,6 +213,8 @@ export async function compareProducts(
     targetPrice: p.targetPrice,
     lowestPrice: p.lowestPrice,
     highestPrice: p.highestPrice,
+    bestOfferPrice: p.bestOfferPrice,
+    bestOfferLabel: p.bestOfferLabel,
     currency: p.currency,
     availability: p.availability,
     lastCheckedAt: p.lastCheckedAt,

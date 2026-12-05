@@ -5,7 +5,7 @@ import { MarketplaceBadge } from '../components/Badge';
 import { EmptyState, Skeleton } from '../components/Feedback';
 import { Banner } from '../components/Feedback';
 import { productApi } from '../services/endpoints';
-import { formatMoney, relativeTime } from '../utils/format';
+import { formatBestOffer, formatMoney, relativeTime } from '../utils/format';
 
 export function ComparePage() {
   const [group, setGroup] = useState<string>('');
@@ -162,6 +162,11 @@ export function ComparePage() {
                           }`}
                         >
                           {formatMoney(row.currentPrice, row.currency)}
+                          {row.bestOfferPrice !== null && (
+                            <span className="mt-0.5 block text-2xs font-medium text-good">
+                              {formatBestOffer(row)}
+                            </span>
+                          )}
                         </td>
                         <td className="tnum px-4 py-3 text-right text-muted">
                           {formatMoney(row.targetPrice, row.currency)}

@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { Product } from '../types';
-import { formatMoney, intervalLabel, relativeTime } from '../utils/format';
+import { formatBestOffer, formatMoney, intervalLabel, relativeTime } from '../utils/format';
 import { AvailabilityBadge, Badge, MarketplaceBadge, StatusBadge } from './Badge';
 import { Button } from './Button';
 
@@ -40,6 +40,7 @@ export function ProductCard({
 }: ProductCardProps) {
   const difference = product.differenceFromTarget;
   const awaitingFirstCheck = product.currentPrice === null && product.status === 'active';
+  const bestOffer = formatBestOffer(product);
 
   return (
     <article className="card flex flex-col p-5 transition hover:shadow-lift">
@@ -78,6 +79,7 @@ export function ProductCard({
               formatMoney(product.currentPrice, product.currency)
             )}
           </p>
+          {bestOffer && <p className="tnum mt-0.5 text-xs font-medium text-good">{bestOffer}</p>}
         </div>
 
         <div className="text-right">

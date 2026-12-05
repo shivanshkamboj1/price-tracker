@@ -188,3 +188,13 @@ export function firstAttr(
   }
   return undefined;
 }
+
+/** Decodes the body of a JSON string literal as found in a page (`\u002f` → `/`). */
+export function decodeJsonString(raw: string): string {
+  try {
+    const decoded: unknown = JSON.parse(`"${raw}"`);
+    return typeof decoded === 'string' ? decoded : raw;
+  } catch {
+    return raw;
+  }
+}

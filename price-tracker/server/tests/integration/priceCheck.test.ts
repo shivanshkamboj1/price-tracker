@@ -165,6 +165,47 @@ describe('successful check', () => {
 
     expect(await PriceHistory.countDocuments({ productId: product._id })).toBe(2);
   });
+
+  it('keeps the best offer price alongside the listed price, and clears it when the offer ends', async () => {
+    const product = await seed();
+
+    getProductDetails.mockResolvedValue(
+      snapshot({ price: 2_499_900, bestOffer: { price: 2_299_900, label: 'with offers' } }),
+    );
+    await runPriceCheck(product._id.toString(), { jobId: 'a', trigger: 'scheduled' });
+
+    let updated = await Product.findById(product._id);
+    expect(updated).toMatchObject({
+      currentPrice: 2_499_900,
+      bestOfferPrice: 2_299_900,
+      bestOfferLabel: 'with offers',
+    });
+    const point = await PriceHistory.findOne({ productId: product._id }).lean();
+    expect(point).toMatchObject({
+      price: 2_499_900,
+      metadata: { bestOfferPrice: 2_299_900, bestOfferLabel: 'with offers' },
+    });
+
+    getProductDetails.mockResolvedValue(snapshot({ price: 2_499_900 }));
+    await runPriceCheck(product._id.toString(), { jobId: 'b', trigger: 'scheduled' });
+
+    updated = await Product.findById(product._id);
+    expect(updated!.currentPrice).toBe(2_499_900);
+    expect(updated!.bestOfferPrice).toBeUndefined();
+    expect(updated!.bestOfferLabel).toBeUndefined();
+  });
+
+  it('alerts on the listed price, not the offer price', async () => {
+    // Target ₹20,000: the offer price beats it, the listed price does not.
+    const product = await seed();
+    getProductDetails.mockResolvedValue(
+      snapshot({ price: 2_099_900, bestOffer: { price: 1_899_900, label: 'with offers' } }),
+    );
+
+    await runPriceCheck(product._id.toString(), { jobId: 'a', trigger: 'scheduled' });
+
+    expect(await Alert.countDocuments({ productId: product._id })).toBe(0);
+  });
 });
 
 describe('alerting', () => {

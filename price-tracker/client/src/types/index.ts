@@ -77,6 +77,10 @@ export interface Product {
   targetPrice: number;
   lowestPrice: number | null;
   highestPrice: number | null;
+  /** Price after the marketplace's best offer (bank, payment or coupon); null when none. */
+  bestOfferPrice: number | null;
+  /** Completes "₹X …", e.g. "with offers" or "with 3% coupon". */
+  bestOfferLabel: string | null;
   currency: string;
   differenceFromTarget: number | null;
   percentFromTarget: number | null;
@@ -186,6 +190,8 @@ export interface ComparisonRow {
   targetPrice: number;
   lowestPrice: number | null;
   highestPrice: number | null;
+  bestOfferPrice: number | null;
+  bestOfferLabel?: string;
   currency: string;
   availability: Availability;
   lastCheckedAt?: string;

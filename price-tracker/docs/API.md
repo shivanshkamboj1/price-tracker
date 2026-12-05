@@ -472,6 +472,7 @@ Liveness probe: `{ "status": "ok", "uptime": 1204 }`.
 
   "currentPrice": 21499, "previousPrice": 22900, "targetPrice": 19999,
   "lowestPrice": 19999, "highestPrice": 26900, "currency": "INR",
+  "bestOfferPrice": 20854.03, "bestOfferLabel": "with 3% coupon",   // null when there is no offer
   "differenceFromTarget": 1500, "percentFromTarget": 7.5, "isBelowTarget": false,
 
   "availability": "in_stock",      // in_stock | out_of_stock | unknown
@@ -491,3 +492,13 @@ Liveness probe: `{ "status": "ok", "uptime": 1204 }`.
 ```
 
 `currentPrice` is `null` until the first check completes.
+
+`bestOfferPrice` is what the marketplace says the product costs once its best
+offer is applied, from the latest check, and is only set when it is below
+`currentPrice`. On Flipkart it is the page's own "Buy at ₹X" figure (bank,
+payment and coupon offers; exchange offers excluded). On Amazon it is the listed
+price with the product's coupon applied: Amazon's "up to" bank offers depend on
+the card and order value, so they are not subtracted. `bestOfferLabel` completes
+the price, e.g. "with offers" or "with ₹100 coupon". Alerts compare
+`currentPrice`, not `bestOfferPrice`, against the target. The comparison
+endpoint returns `bestOfferPrice` and `bestOfferLabel` too.

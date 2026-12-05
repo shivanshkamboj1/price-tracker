@@ -1,10 +1,20 @@
+import * as cheerio from 'cheerio';
+import { MAX_VARIANTS } from '../../config/constants';
 import { env } from '../../config/env';
 import { logger } from '../../config/logger';
 import { AdapterError } from '../../utils/errors';
-import { detectCurrency, parsePriceToMinor } from '../../utils/money';
+import { detectCurrency, formatMoney, parsePriceToMinor } from '../../utils/money';
 import { HttpClient } from '../http/HttpClient';
 import { extractMetaProduct, extractStructuredProduct, firstAttr, firstText } from '../parsing';
-import type { FetchContext, ProductDataProvider, ProductIdentity, ProductSnapshot } from '../types';
+import type {
+  BestOffer,
+  FetchContext,
+  ProductDataProvider,
+  ProductIdentity,
+  ProductSnapshot,
+  VariantRef,
+} from '../types';
+import { normalizeAmazonUrl } from './urls';
 
 /**
  * Reads the publicly reachable product page.
@@ -38,6 +48,90 @@ const MRP_SELECTORS = [
   '.priceBlockStrikePriceString',
 ];
 
+/** The coupon line in the price block, e.g. "Apply 3% coupon" or "Apply ₹100 coupon". */
+const COUPON_SELECTORS = [
+  '#promoPriceBlockMessage_feature_div .couponLabelText',
+  '#promoPriceBlockMessage_feature_div',
+];
+const COUPON_TEXT = /(?:apply|save)\s+(?:(₹|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)|(\d+(?:\.\d+)?)\s*%)(?:\s*off)?(?:\s*with)?\s+coupon/i;
+
+/**
+ * Amazon's best offer price: the listed price with the product's coupon applied.
+ *
+ * Amazon does not print a single "best price". Its bank offers are only
+ * ceilings ("Upto ₹1,250 discount on select Credit Cards") that hang on card,
+ * minimum order and tier, and can exceed the price itself, so they are not
+ * subtracted. A coupon is open to every buyer, which is why it is the one
+ * offer counted here.
+ */
+export function extractAmazonBestOffer(html: string, listedPrice: number): BestOffer | null {
+  const $ = cheerio.load(html);
+  $('script, style').remove();
+
+  for (const selector of COUPON_SELECTORS) {
+    const text = $(selector).first().text().replace(/\s+/g, ' ');
+    const match = COUPON_TEXT.exec(text);
+    if (!match) continue;
+
+    const [, , amountText, percentText] = match;
+    if (percentText !== undefined) {
+      const percent = Number.parseFloat(percentText);
+      if (!(percent > 0 && percent < 100)) return null;
+      return {
+        price: Math.round((listedPrice * (100 - percent)) / 100),
+        label: `with ${percentText}% coupon`,
+      };
+    }
+
+    const amount = parsePriceToMinor(amountText ?? null);
+    if (amount === null || amount >= listedPrice) return null;
+    return { price: listedPrice - amount, label: `with ${formatMoney(amount)} coupon` };
+  }
+  return null;
+}
+
+/** The variation picker's data: `{"B0HHNTFNGR":["Black"],"B0HHNKNT33":["White"]}`. */
+const VARIATION_VALUES = /"dimensionValuesDisplayData"\s*:\s*(\{[^{}]*\})/;
+
+/**
+ * The product's other variants, from the data behind Amazon's variation picker:
+ * each ASIN with its values ("Blue", "256 GB"). The page carries no prices for
+ * them; those come from each variant's own page.
+ */
+export function extractAmazonVariants(html: string, currentAsin: string): VariantRef[] {
+  const raw = VARIATION_VALUES.exec(html)?.[1];
+  if (!raw) return [];
+
+  let byAsin: Record<string, unknown>;
+  try {
+    byAsin = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return [];
+  }
+
+  const variants: VariantRef[] = [];
+  for (const [asin, values] of Object.entries(byAsin)) {
+    if (variants.length >= MAX_VARIANTS) break;
+    if (asin.toUpperCase() === currentAsin.toUpperCase()) continue;
+
+    let identity: ProductIdentity;
+    try {
+      identity = normalizeAmazonUrl(`https://www.amazon.in/dp/${asin}`);
+    } catch {
+      continue;
+    }
+    const label = Array.isArray(values)
+      ? values.filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(', ')
+      : '';
+    variants.push({
+      externalProductId: identity.externalProductId,
+      canonicalUrl: identity.canonicalUrl,
+      label: label || identity.externalProductId,
+    });
+  }
+  return variants;
+}
+
 export class AmazonPublicPageProvider implements ProductDataProvider {
   readonly name = 'amazon-public-page';
   readonly source = 'public_page' as const;
@@ -66,6 +160,7 @@ export class AmazonPublicPageProvider implements ProductDataProvider {
     const priceText = firstText(res.body, PRICE_SELECTORS);
     const selectorPrice = parsePriceToMinor(priceText ?? null);
     const price = structured?.price ?? meta.price ?? selectorPrice;
+    const bestOffer = price === null ? null : extractAmazonBestOffer(res.body, price);
 
     const productTitle = firstText(res.body, TITLE_SELECTORS);
     const title = productTitle ?? structured?.title ?? meta.title ?? identity.externalProductId;
@@ -86,6 +181,7 @@ export class AmazonPublicPageProvider implements ProductDataProvider {
                 ? 'selector'
                 : null,
         price,
+        bestOfferPrice: bestOffer?.price ?? null,
       },
       'parsed product page',
     );
@@ -138,6 +234,8 @@ export class AmazonPublicPageProvider implements ProductDataProvider {
       title: title.replace(/\s+/g, ' ').trim().slice(0, 512),
       imageUrl,
       price,
+      ...(bestOffer ? { bestOffer } : {}),
+      variants: extractAmazonVariants(res.body, identity.externalProductId),
       currency: structured?.currency ?? meta.currency ?? detectCurrency(priceText ?? '₹'),
       availability,
       source: this.source,

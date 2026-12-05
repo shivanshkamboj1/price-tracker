@@ -13,6 +13,14 @@ export function formatMoney(value: number | null | undefined, currency = 'INR'):
   }).format(value)}`;
 }
 
+/** "₹64,599 with offers", or null when the marketplace showed no better offer price. */
+export function formatBestOffer(
+  item: { bestOfferPrice: number | null; bestOfferLabel?: string | null; currency: string },
+): string | null {
+  if (item.bestOfferPrice === null) return null;
+  return `${formatMoney(item.bestOfferPrice, item.currency)} ${item.bestOfferLabel ?? 'with offers'}`;
+}
+
 /** Compact form for tight spaces: ₹1.2L, ₹45.9K. */
 export function formatMoneyCompact(value: number | null | undefined, currency = 'INR'): string {
   if (value === null || value === undefined) return '—';

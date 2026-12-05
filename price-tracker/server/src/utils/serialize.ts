@@ -27,6 +27,10 @@ export interface ProductDto {
   targetPrice: number;
   lowestPrice: number | null;
   highestPrice: number | null;
+  /** Price after the marketplace's best offer at the last check; null when none. */
+  bestOfferPrice: number | null;
+  /** Completes "₹X …", e.g. "with offers" or "with 3% coupon". */
+  bestOfferLabel: string | null;
   currency: string;
   /** currentPrice - targetPrice, negative when the target has been beaten. */
   differenceFromTarget: number | null;
@@ -76,6 +80,8 @@ export function productToDto(product: IProduct): ProductDto {
     targetPrice: toMajor(product.targetPrice),
     lowestPrice: money(product.lowestPrice),
     highestPrice: money(product.highestPrice),
+    bestOfferPrice: money(product.bestOfferPrice),
+    bestOfferLabel: product.bestOfferPrice === undefined ? null : (product.bestOfferLabel ?? null),
     currency: product.currency,
     differenceFromTarget: difference === null ? null : toMajor(difference),
     percentFromTarget:

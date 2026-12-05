@@ -22,6 +22,30 @@ export interface ProductAlertRules {
   backInStock?: boolean;
 }
 
+/**
+ * Another variant of the tracked product, found on its page. Its price comes
+ * from a separate lookup of the variant's own page, so it can lag the product's.
+ */
+export interface IProductVariant {
+  externalProductId: string;
+  /** Canonical URL of the variant's own page. */
+  productUrl: string;
+  /** What the marketplace calls it, e.g. "Black" or "Blue, 256 GB". */
+  label: string;
+  /** Full title, once the variant's page has been read. */
+  title?: string;
+  imageUrl?: string;
+  /** Minor units. Unset until looked up, or when the page shows no price. */
+  price?: number;
+  bestOfferPrice?: number;
+  bestOfferLabel?: string;
+  availability?: Availability;
+  /** Last successful lookup. Unset means the price has not been fetched yet. */
+  checkedAt?: Date;
+  /** Why the last lookup failed, when it did. Cleared by a successful one. */
+  lookupError?: string;
+}
+
 export interface IProduct {
   _id: Types.ObjectId;
   userId: Types.ObjectId;
@@ -40,6 +64,13 @@ export interface IProduct {
   targetPrice: number;
   lowestPrice?: number;
   highestPrice?: number;
+  /**
+   * What the marketplace says the product costs after its best offer (bank,
+   * payment or coupon), from the latest check. Unset when there was none.
+   */
+  bestOfferPrice?: number;
+  /** Completes "₹X …", e.g. "with offers" or "with 3% coupon". */
+  bestOfferLabel?: string;
   currency: string;
 
   availability: Availability;
@@ -80,6 +111,9 @@ export interface IProduct {
   /** Opt-in grouping for cross-marketplace comparison — never inferred from titles. */
   comparisonGroup?: string;
 
+  /** The product's other variants and their last looked-up prices. */
+  variants?: IProductVariant[];
+
   deletedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -102,6 +136,8 @@ const productSchema = new Schema<IProduct>(
     targetPrice: { type: Number, required: true, min: 1 },
     lowestPrice: { type: Number, min: 0 },
     highestPrice: { type: Number, min: 0 },
+    bestOfferPrice: { type: Number, min: 0 },
+    bestOfferLabel: { type: String, trim: true, maxlength: 64 },
     currency: { type: String, default: CURRENCY_DEFAULT, maxlength: 3 },
 
     availability: { type: String, enum: AVAILABILITIES, default: 'unknown' },
@@ -148,6 +184,28 @@ const productSchema = new Schema<IProduct>(
     lastErrorAt: { type: Date },
 
     comparisonGroup: { type: String, trim: true, maxlength: 64 },
+
+    variants: {
+      type: [
+        new Schema<IProductVariant>(
+          {
+            externalProductId: { type: String, required: true, maxlength: 128 },
+            productUrl: { type: String, required: true, maxlength: 2048 },
+            label: { type: String, required: true, maxlength: 256 },
+            title: { type: String, maxlength: 512 },
+            imageUrl: { type: String, maxlength: 2048 },
+            price: { type: Number, min: 0 },
+            bestOfferPrice: { type: Number, min: 0 },
+            bestOfferLabel: { type: String, maxlength: 64 },
+            availability: { type: String, enum: AVAILABILITIES },
+            checkedAt: { type: Date },
+            lookupError: { type: String, maxlength: 512 },
+          },
+          { _id: false },
+        ),
+      ],
+      default: undefined,
+    },
 
     deletedAt: { type: Date },
   },

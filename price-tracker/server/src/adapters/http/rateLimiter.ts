@@ -43,6 +43,19 @@ redis.call("SET", key, earliest, "PX", gap * 4)
 return earliest - now
 `;
 
+function budgetKey(marketplace: string, now = Date.now()): string {
+  return `rl:budget:${marketplace}:${Math.floor(now / 60_000)}`;
+}
+
+/**
+ * Requests already spent against a marketplace's budget this minute, across
+ * the cluster. Background work reads it to leave room for price checks.
+ */
+export async function budgetUsedThisMinute(marketplace: string): Promise<number> {
+  const used = Number(await redis().get(budgetKey(marketplace)));
+  return Number.isFinite(used) ? used : 0;
+}
+
 export interface RateLimitOptions {
   requestsPerMinute?: number;
   minGapMs?: number;
@@ -77,11 +90,10 @@ export class MarketplaceRateLimiter {
     const client = redis();
     const maxWait = this.options.maxWaitMs ?? 30_000;
 
-    const budgetKey = `rl:budget:${this.marketplace}:${Math.floor(Date.now() / 60_000)}`;
     const [allowed, retryInMs] = (await client.eval(
       BUDGET_SCRIPT,
       1,
-      budgetKey,
+      budgetKey(this.marketplace),
       String(this.rpm),
       String(70_000),
     )) as [number, number];

@@ -9,12 +9,39 @@ export interface ProductIdentity {
   canonicalUrl: string;
 }
 
+/**
+ * The lowest price the marketplace says the product can be bought at once its
+ * offers (bank, payment, coupon) are applied. Only set when it beats `price`.
+ */
+export interface BestOffer {
+  /** Integer minor units (paise). */
+  price: number;
+  /** Short phrase completing "₹X …", e.g. "with offers" or "with 3% coupon". */
+  label: string;
+}
+
+/** Another variant of the product (colour, size, storage…), as listed on its page. */
+export interface VariantRef {
+  /** ASIN for Amazon, PID for Flipkart. */
+  externalProductId: string;
+  canonicalUrl: string;
+  /** What the marketplace calls the variant, e.g. "Black" or "Blue, 256 GB". */
+  label: string;
+}
+
 export interface ProductSnapshot {
   identity: ProductIdentity;
   title: string;
   imageUrl?: string;
   /** Integer minor units (paise). `null` when the marketplace shows no price. */
   price: number | null;
+  /** Price after the marketplace's best offer; absent when there is none. */
+  bestOffer?: BestOffer;
+  /**
+   * The product's other variants, without prices: a page only prices the
+   * variant it shows. Absent when the source does not list variants at all.
+   */
+  variants?: VariantRef[];
   currency: string;
   availability: Availability;
   source: PriceSource;

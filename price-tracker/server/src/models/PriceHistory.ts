@@ -22,6 +22,9 @@ export interface IPriceHistory {
     mrp?: number;
     discountPercent?: number;
     rating?: number;
+    /** Price after the marketplace's best offer, when it had one. */
+    bestOfferPrice?: number;
+    bestOfferLabel?: string;
     jobId?: string;
     [key: string]: unknown;
   };
