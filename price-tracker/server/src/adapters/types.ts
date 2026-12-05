@@ -42,6 +42,13 @@ export interface ProductSnapshot {
    * variant it shows. Absent when the source does not list variants at all.
    */
   variants?: VariantRef[];
+  /** The variant this page shows, e.g. "Dark Gray, 40 mm", when the page names it. */
+  variantLabel?: string;
+  /**
+   * The marketplace's id for the exact variant on the page, when it can differ
+   * from `identity` (a Flipkart link without a pid is identified by its itm id).
+   */
+  pageProductId?: string;
   currency: string;
   availability: Availability;
   source: PriceSource;

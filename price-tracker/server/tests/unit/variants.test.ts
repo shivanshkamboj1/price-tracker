@@ -1,5 +1,5 @@
-import { extractAmazonVariants } from '../../src/adapters/amazon/PublicPageProvider';
-import { extractFlipkartVariants } from '../../src/adapters/flipkart/PublicPageProvider';
+import { describeAmazonVariant, extractAmazonVariants } from '../../src/adapters/amazon/PublicPageProvider';
+import { describeFlipkartPage, extractFlipkartVariants } from '../../src/adapters/flipkart/PublicPageProvider';
 import { MAX_VARIANTS } from '../../src/config/constants';
 import { mergeVariants, pendingVariantIds } from '../../src/services/variantLookup.service';
 
@@ -20,8 +20,8 @@ const flipkartSwatch = (pid: string, title: string, slug: string, itm: string, s
   `{"value":{"trackerData_0":{"tracking":{"moduleId":"ATLAS_SWATCH_IMAGE","contentType":"InStock:Variant","productId":"${pid}","otracker":"pp_atlas_swatch_image_0","contentTitle":"${title}","widgetType":"atlas_swatch_image"}},` +
   `"box_0":{"action":{"screenType":"productPage","type":"CHANGE_URI","url":"\\u002f${slug}\\u002fp\\u002f${itm}?pid=${pid}\\u0026marketplace=FLIPKART\\u0026lid=LST${pid}X","params":{"pageLoadState":"5","isClickDisabled":${selected},"isSwatch":true,"marketplace":"FLIPKART"}}}}}`;
 
-const flipkartPage = (swatches: string[]) => `
-<html><body><script>window.__INITIAL_STATE__ = {"psi":{"fsn":"MOBHQV9YZGYG64U7"},
+const flipkartPage = (swatches: string[], fsn = 'MOBHQV9YZGYG64U7') => `
+<html><body><script>window.__INITIAL_STATE__ = {"psi":{"fsn":"${fsn}"},
   "widget":{"viewType":"variant-selector-image-view-wrapper","data":{"items":[${swatches.join(',')}]}}};</script></body></html>`;
 
 describe('Amazon variants', () => {
@@ -43,6 +43,13 @@ describe('Amazon variants', () => {
   it('returns nothing for a product without variants', () => {
     expect(extractAmazonVariants(amazonPage('{"B0FN7QTRPY":["2025"]}'), 'B0FN7QTRPY')).toEqual([]);
     expect(extractAmazonVariants('<html></html>', 'B0FN7QTRPY')).toEqual([]);
+  });
+
+  it("names the page's own variant", () => {
+    const html = amazonPage('{"B0CHX1W1XY":["Black","128 GB"],"B0CHX2WQLX":["Black","256 GB"]}');
+    expect(describeAmazonVariant(html, 'B0CHX1W1XY')).toBe('Black, 128 GB');
+    // A lone value on a product with no other variants says nothing useful.
+    expect(describeAmazonVariant(amazonPage('{"B0FN7QTRPY":["2025"]}'), 'B0FN7QTRPY')).toBeUndefined();
   });
 
   it(`keeps at most ${MAX_VARIANTS} variants`, () => {
@@ -90,6 +97,49 @@ describe('Flipkart variants', () => {
   it('returns nothing when the page has no swatches', () => {
     expect(extractFlipkartVariants(flipkartPage([]), current)).toEqual([]);
   });
+
+  /**
+   * A watch with a colour row and a size row. The page for Dark Gray 40 mm links
+   * one step away in each row: Silver 40 mm and Dark Gray 44 mm, not Silver 44 mm.
+   */
+  describe('a page with two swatch rows', () => {
+    const slug = 'samsung-galaxy-watch-8';
+    const page = flipkartPage(
+      [
+        flipkartSwatch('SMWGRAY40MMXXXXX', 'Dark Gray', slug, 'itm9c75e1ed10471', true),
+        flipkartSwatch('SMWSILV40MMXXXXX', 'Silver', slug, 'itm9c75e1ed10471'),
+        flipkartSwatch('SMWGRAY40MMXXXXX', '40 mm', slug, 'itm9c75e1ed10471', true),
+        flipkartSwatch('SMWGRAY44MMXXXXX', '44 mm', slug, 'itm9c75e1ed10471'),
+      ],
+      'SMWGRAY40MMXXXXX',
+    );
+    const watch = {
+      marketplace: 'flipkart' as const,
+      externalProductId: 'ITM9C75E1ED10471',
+      canonicalUrl: `https://www.flipkart.com/${slug}/p/itm9c75e1ed10471`,
+    };
+
+    it("names the page's variant by its value in every row", () => {
+      expect(describeFlipkartPage(page)).toEqual({
+        pageProductId: 'SMWGRAY40MMXXXXX',
+        variantLabel: 'Dark Gray, 40 mm',
+      });
+    });
+
+    it('lists the variants one step away, named by the value that differs', () => {
+      expect(extractFlipkartVariants(page, watch).map((v) => [v.externalProductId, v.label])).toEqual([
+        ['SMWSILV40MMXXXXX', 'Silver'],
+        ['SMWGRAY44MMXXXXX', '44 mm'],
+      ]);
+    });
+
+    it('still gives the page id when the page has no swatches', () => {
+      expect(describeFlipkartPage(flipkartPage([], 'SMWGRAY40MMXXXXX'))).toEqual({
+        pageProductId: 'SMWGRAY40MMXXXXX',
+      });
+      expect(describeFlipkartPage('<html></html>')).toEqual({});
+    });
+  });
 });
 
 describe('merging the variant list', () => {
@@ -111,6 +161,41 @@ describe('merging the variant list', () => {
       { externalProductId: 'B0NEWNEWNE', productUrl: 'https://www.amazon.in/dp/B0NEWNEWNE', label: 'Green' },
     ]);
     expect(pendingVariantIds(merged!)).toEqual(['B0NEWNEWNE']);
+  });
+
+  it("keeps variants found on another variant's page, which the product's page never lists", () => {
+    const stored = [
+      { externalProductId: 'B0AAAAAAAA', productUrl: 'https://www.amazon.in/dp/B0AAAAAAAA', label: 'Red' },
+      { externalProductId: 'B0LINKEDXX', productUrl: 'https://www.amazon.in/dp/B0LINKEDXX', label: '44 mm', discovered: true, price: 5 },
+    ];
+    expect(mergeVariants(stored, [ref('B0AAAAAAAA', 'Red')])).toBeNull();
+
+    const merged = mergeVariants(stored, [ref('B0NEWNEWNE', 'Green')]);
+    expect(merged?.map((v) => v.externalProductId)).toEqual(['B0NEWNEWNE', 'B0LINKEDXX']);
+    expect(merged?.[1]).toEqual(expect.objectContaining({ discovered: true, price: 5 }));
+  });
+
+  it('stops marking a variant as discovered once the product page lists it', () => {
+    const stored = [
+      { externalProductId: 'B0LINKEDXX', productUrl: 'https://www.amazon.in/dp/B0LINKEDXX', label: '44 mm', discovered: true, price: 5 },
+    ];
+    const merged = mergeVariants(stored, [ref('B0LINKEDXX', '44 mm')]);
+    expect(merged).toEqual([
+      { externalProductId: 'B0LINKEDXX', productUrl: 'https://www.amazon.in/dp/B0LINKEDXX', label: '44 mm', price: 5 },
+    ]);
+  });
+
+  it(`keeps at most ${MAX_VARIANTS} variants, listed ones first`, () => {
+    const stored = Array.from({ length: 5 }, (_, i) => ({
+      externalProductId: `B0LINKED0${i}`,
+      productUrl: 'x',
+      label: 'x',
+      discovered: true,
+    }));
+    const found = Array.from({ length: MAX_VARIANTS }, (_, i) => ref(`B0LISTED${String(i).padStart(2, '0')}`));
+    const merged = mergeVariants(stored, found);
+    expect(merged).toHaveLength(MAX_VARIANTS);
+    expect(merged!.every((v) => !v.discovered)).toBe(true);
   });
 
   it('reports an unchanged list as null so the caller leaves it alone', () => {

@@ -93,24 +93,39 @@ export function extractAmazonBestOffer(html: string, listedPrice: number): BestO
 /** The variation picker's data: `{"B0HHNTFNGR":["Black"],"B0HHNKNT33":["White"]}`. */
 const VARIATION_VALUES = /"dimensionValuesDisplayData"\s*:\s*(\{[^{}]*\})/;
 
+/** Each ASIN in the variation picker with its values, or an empty map. */
+function variationValues(html: string): Record<string, unknown> {
+  const raw = VARIATION_VALUES.exec(html)?.[1];
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+const describeValues = (values: unknown): string =>
+  Array.isArray(values)
+    ? values.filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(', ')
+    : '';
+
+/** The variant this page shows, e.g. "Black, 256 GB", from the variation picker. */
+export function describeAmazonVariant(html: string, currentAsin: string): string | undefined {
+  const values = variationValues(html);
+  const own = Object.entries(values).find(([asin]) => asin.toUpperCase() === currentAsin.toUpperCase());
+  // A lone value ("2025") on a product with no other variants says nothing useful.
+  if (!own || Object.keys(values).length < 2) return undefined;
+  return describeValues(own[1]) || undefined;
+}
+
 /**
  * The product's other variants, from the data behind Amazon's variation picker:
  * each ASIN with its values ("Blue", "256 GB"). The page carries no prices for
  * them; those come from each variant's own page.
  */
 export function extractAmazonVariants(html: string, currentAsin: string): VariantRef[] {
-  const raw = VARIATION_VALUES.exec(html)?.[1];
-  if (!raw) return [];
-
-  let byAsin: Record<string, unknown>;
-  try {
-    byAsin = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return [];
-  }
-
   const variants: VariantRef[] = [];
-  for (const [asin, values] of Object.entries(byAsin)) {
+  for (const [asin, values] of Object.entries(variationValues(html))) {
     if (variants.length >= MAX_VARIANTS) break;
     if (asin.toUpperCase() === currentAsin.toUpperCase()) continue;
 
@@ -120,9 +135,7 @@ export function extractAmazonVariants(html: string, currentAsin: string): Varian
     } catch {
       continue;
     }
-    const label = Array.isArray(values)
-      ? values.filter((v): v is string => typeof v === 'string' && v.trim() !== '').join(', ')
-      : '';
+    const label = describeValues(values);
     variants.push({
       externalProductId: identity.externalProductId,
       canonicalUrl: identity.canonicalUrl,
@@ -236,6 +249,7 @@ export class AmazonPublicPageProvider implements ProductDataProvider {
       price,
       ...(bestOffer ? { bestOffer } : {}),
       variants: extractAmazonVariants(res.body, identity.externalProductId),
+      variantLabel: describeAmazonVariant(res.body, identity.externalProductId),
       currency: structured?.currency ?? meta.currency ?? detectCurrency(priceText ?? '₹'),
       availability,
       source: this.source,

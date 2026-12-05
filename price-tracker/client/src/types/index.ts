@@ -66,7 +66,7 @@ export interface User {
 /** Another variant of a tracked product, priced from its own page. */
 export interface ProductVariant {
   externalProductId: string;
-  /** What the marketplace calls it, e.g. "Black" or "Blue, 256 GB". */
+  /** Its full combination ("White, 44 mm") once looked up, until then the swatch name ("White"). */
   label: string;
   title: string | null;
   productUrl: string;
@@ -122,8 +122,10 @@ export interface Product {
   errorMessage: string | null;
   guidance: string | null;
   comparisonGroup: string | null;
-  /** Other variants on the product's page; empty until the first check, or when there are none. */
+  /** Other variants of the product; empty until the first check, or when there are none. */
   variants: ProductVariant[];
+  /** Which variant this product is, e.g. "Dark Gray, 40 mm"; null when the page does not say. */
+  variantLabel: string | null;
   createdAt: string;
   updatedAt: string;
 }

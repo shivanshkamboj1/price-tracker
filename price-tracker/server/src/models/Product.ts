@@ -30,8 +30,18 @@ export interface IProductVariant {
   externalProductId: string;
   /** Canonical URL of the variant's own page. */
   productUrl: string;
-  /** What the marketplace calls it, e.g. "Black" or "Blue, 256 GB". */
+  /**
+   * What the swatch linking to it was called, e.g. "White" or "44 mm": often
+   * just the one value that differs.
+   */
   label: string;
+  /** Its full combination from its own page, e.g. "White, 44 mm", once looked up. */
+  pageLabel?: string;
+  /**
+   * Found on another variant's page rather than the product's own. The
+   * product's page never lists it, so its checks keep it instead of dropping it.
+   */
+  discovered?: boolean;
   /** Full title, once the variant's page has been read. */
   title?: string;
   imageUrl?: string;
@@ -113,6 +123,14 @@ export interface IProduct {
 
   /** The product's other variants and their last looked-up prices. */
   variants?: IProductVariant[];
+  /** Which variant this product is, e.g. "Dark Gray, 40 mm", when its page names it. */
+  variantLabel?: string;
+  /**
+   * The marketplace's id for the exact variant tracked, when it differs from
+   * `externalProductId` (a Flipkart link without a pid). Lets variant pages
+   * that link back to this product be recognised.
+   */
+  pageProductId?: string;
 
   deletedAt?: Date;
   createdAt: Date;
@@ -192,6 +210,8 @@ const productSchema = new Schema<IProduct>(
             externalProductId: { type: String, required: true, maxlength: 128 },
             productUrl: { type: String, required: true, maxlength: 2048 },
             label: { type: String, required: true, maxlength: 256 },
+            pageLabel: { type: String, maxlength: 256 },
+            discovered: { type: Boolean },
             title: { type: String, maxlength: 512 },
             imageUrl: { type: String, maxlength: 2048 },
             price: { type: Number, min: 0 },
@@ -206,6 +226,8 @@ const productSchema = new Schema<IProduct>(
       ],
       default: undefined,
     },
+    variantLabel: { type: String, maxlength: 256 },
+    pageProductId: { type: String, maxlength: 128 },
 
     deletedAt: { type: Date },
   },

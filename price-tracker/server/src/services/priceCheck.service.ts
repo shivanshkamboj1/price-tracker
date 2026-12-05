@@ -209,6 +209,11 @@ async function applySuccess(
   if (snapshot.variants) {
     const merged = mergeVariants(product.toObject().variants, snapshot.variants);
     if (merged) product.variants = merged;
+    product.variantLabel = snapshot.variantLabel;
+    product.pageProductId =
+      snapshot.pageProductId && snapshot.pageProductId !== product.externalProductId
+        ? snapshot.pageProductId
+        : undefined;
   }
 
   let priceChanged = false;

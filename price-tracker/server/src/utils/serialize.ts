@@ -16,7 +16,10 @@ const money = (minor: number | undefined | null): number | null =>
 
 export interface VariantDto {
   externalProductId: string;
-  /** What the marketplace calls it, e.g. "Black" or "Blue, 256 GB". */
+  /**
+   * What the marketplace calls it: its full combination ("White, 44 mm") once
+   * its page has been read, until then the swatch name ("White").
+   */
   label: string;
   /** Full title, once the variant's own page has been read. */
   title: string | null;
@@ -79,8 +82,10 @@ export interface ProductDto {
   /** Plain-language next step when checks have stopped. */
   guidance: string | null;
   comparisonGroup: string | null;
-  /** Other variants listed on the product's page, with their last looked-up prices. */
+  /** Other variants of the product, with their last looked-up prices. */
   variants: VariantDto[];
+  /** Which variant this product is, e.g. "Dark Gray, 40 mm"; null when the page does not say. */
+  variantLabel: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -139,7 +144,7 @@ export function productToDto(
     comparisonGroup: product.comparisonGroup ?? null,
     variants: (product.variants ?? []).map((variant) => ({
       externalProductId: variant.externalProductId,
-      label: variant.label,
+      label: variant.pageLabel ?? variant.label,
       title: variant.title ?? null,
       productUrl: variant.productUrl,
       imageUrl: variant.imageUrl ?? null,
@@ -152,6 +157,7 @@ export function productToDto(
       lookupError: variant.lookupError ?? null,
       trackedProductId: options.trackedVariants?.get(variant.externalProductId) ?? null,
     })),
+    variantLabel: product.variantLabel ?? null,
     createdAt: product.createdAt.toISOString(),
     updatedAt: product.updatedAt.toISOString(),
   };

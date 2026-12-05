@@ -77,6 +77,11 @@ export function VariantList({ product, onRefresh, refreshing }: VariantListProps
             Other variants <span className="font-normal text-muted">({variants.length})</span>
           </h2>
           <p className="mt-1 text-xs text-muted">
+            {product.variantLabel && (
+              <>
+                You&apos;re tracking <span className="font-medium text-ink">{product.variantLabel}</span>.{' '}
+              </>
+            )}
             {pending > 0
               ? `Fetching prices for ${pending} variant${pending === 1 ? '' : 's'}. They load one at a time, so this can take a few minutes.`
               : `Prices from each variant's own page${checked ? `, last fetched ${relativeTime(checked)}` : ''}.`}

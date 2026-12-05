@@ -1,9 +1,10 @@
+import { MAX_VARIANTS } from '../config/constants';
 import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { getAdapter } from '../adapters/factory';
 import { budgetUsedThisMinute } from '../adapters/http/rateLimiter';
 import type { VariantRef } from '../adapters/types';
-import { Product, type IProductVariant } from '../models/Product';
+import { Product, type IProduct, type IProductVariant } from '../models/Product';
 import { AdapterError, describeError } from '../utils/errors';
 import { enqueueVariantLookups } from '../queues';
 import { getDecryptedSession } from './marketplaceSession.service';
@@ -27,8 +28,11 @@ export type VariantLookupOutcome =
   | { result: 'skipped'; reason: string };
 
 /**
- * Folds the variants a check found into the stored list: keeps what was already
- * looked up for variants still listed, adds new ones, drops ones that are gone.
+ * Folds the variants the product's page lists into the stored list: keeps what
+ * was already looked up, adds new ones, and drops ones the page no longer
+ * lists. Variants found through another variant's page are kept: the product's
+ * page never lists them (it links one step away in each row).
+ *
  * Returns null when the list is unchanged, so the caller can leave it alone.
  * `stored` must be plain objects (a document's `toObject()`), not subdocuments.
  */
@@ -38,13 +42,19 @@ export function mergeVariants(
 ): IProductVariant[] | null {
   const previous = stored ?? [];
   const byId = new Map(previous.map((variant) => [variant.externalProductId, variant]));
+  const foundIds = new Set(found.map((ref) => ref.externalProductId));
 
-  const merged = found.map((ref): IProductVariant => {
+  const listed = found.map((ref): IProductVariant => {
     const known = byId.get(ref.externalProductId);
-    return known
-      ? { ...known, label: ref.label, productUrl: ref.canonicalUrl }
-      : { externalProductId: ref.externalProductId, productUrl: ref.canonicalUrl, label: ref.label };
+    if (!known) {
+      return { externalProductId: ref.externalProductId, productUrl: ref.canonicalUrl, label: ref.label };
+    }
+    // Listed on the product's own page now, so no longer "discovered".
+    const { discovered: _discovered, ...rest } = known;
+    return { ...rest, label: ref.label, productUrl: ref.canonicalUrl };
   });
+  const linked = previous.filter((v) => v.discovered && !foundIds.has(v.externalProductId));
+  const merged = [...listed, ...linked].slice(0, MAX_VARIANTS);
 
   const unchanged =
     merged.length === previous.length &&
@@ -52,9 +62,61 @@ export function mergeVariants(
       (variant, i) =>
         variant.externalProductId === previous[i]!.externalProductId &&
         variant.label === previous[i]!.label &&
-        variant.productUrl === previous[i]!.productUrl,
+        variant.productUrl === previous[i]!.productUrl &&
+        Boolean(variant.discovered) === Boolean(previous[i]!.discovered),
     );
   return unchanged ? null : merged;
+}
+
+/**
+ * Adds the variants a variant's page links to that the product does not have
+ * yet (White 44 mm, linked from White 40 mm), up to MAX_VARIANTS, and queues
+ * their lookups. Each push is conditional, so two lookups finishing together
+ * cannot add the same variant twice or overshoot the cap.
+ */
+async function addLinkedVariants(
+  product: { _id: unknown; userId: { toString(): string }; marketplace: IProduct['marketplace'] } &
+    Pick<IProduct, 'externalProductId' | 'pageProductId' | 'variants'>,
+  refs: VariantRef[],
+): Promise<string[]> {
+  const known = new Set([
+    product.externalProductId,
+    ...(product.pageProductId ? [product.pageProductId] : []),
+    ...(product.variants ?? []).map((v) => v.externalProductId),
+  ]);
+
+  const added: string[] = [];
+  for (const ref of refs) {
+    if (known.has(ref.externalProductId)) continue;
+    known.add(ref.externalProductId);
+
+    const result = await Product.updateOne(
+      {
+        _id: product._id,
+        'variants.externalProductId': { $ne: ref.externalProductId },
+        [`variants.${MAX_VARIANTS - 1}`]: { $exists: false },
+      },
+      {
+        $push: {
+          variants: {
+            externalProductId: ref.externalProductId,
+            productUrl: ref.canonicalUrl,
+            label: ref.label,
+            discovered: true,
+          },
+        },
+      },
+    );
+    if (result.modifiedCount > 0) added.push(ref.externalProductId);
+  }
+
+  if (added.length > 0) {
+    await enqueueVariantLookups(
+      { productId: String(product._id), userId: product.userId.toString(), marketplace: product.marketplace },
+      added,
+    );
+  }
+  return added;
 }
 
 /** Variants that have never been priced and have not failed: the ones to look up. */
@@ -118,6 +180,7 @@ export async function runVariantLookup(
       if (value === undefined || value === null || value === '') unset[`variants.$.${field}`] = '';
       else set[`variants.$.${field}`] = value;
     };
+    assign('pageLabel', snapshot.variantLabel);
     assign('title', snapshot.title);
     assign('imageUrl', snapshot.imageUrl);
     assign('price', snapshot.price);
@@ -130,8 +193,18 @@ export async function runVariantLookup(
       { _id: product._id, 'variants.externalProductId': variantId },
       { $set: set, $unset: unset },
     );
+    // Not fatal: the price is already stored.
+    const linked = await addLinkedVariants(product, snapshot.variants ?? []).catch((err) => {
+      log.warn({ err }, 'could not add the variants this page links to');
+      return [];
+    });
     log.info(
-      { price: snapshot.price, bestOfferPrice: snapshot.bestOffer?.price ?? null },
+      {
+        price: snapshot.price,
+        bestOfferPrice: snapshot.bestOffer?.price ?? null,
+        variantLabel: snapshot.variantLabel ?? null,
+        linkedVariantsAdded: linked.length,
+      },
       'variant price recorded',
     );
     return { result: 'success', price: snapshot.price };

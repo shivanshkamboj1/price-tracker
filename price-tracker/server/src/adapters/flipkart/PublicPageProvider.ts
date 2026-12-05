@@ -69,16 +69,44 @@ const SWATCH_LINK = /"url":"((?:[^"\\]|\\.)*)","params":\{[^{}]*"isSwatch":true/
 const PAGE_FSN = /"fsn":"([A-Z0-9]+)"/;
 
 /**
+ * Every swatch name per pid, in page order. Each swatch row (colour, size…)
+ * includes the variant being viewed, so its pid collects one name per row.
+ */
+function swatchNames(html: string): Map<string, string[]> {
+  const names = new Map<string, string[]>();
+  for (const [, pid, title] of html.matchAll(SWATCH_NAME)) {
+    const name = decodeJsonString(title ?? '').trim();
+    if (!pid || !name) continue;
+    const list = names.get(pid) ?? [];
+    if (!list.includes(name)) list.push(name);
+    names.set(pid, list);
+  }
+  return names;
+}
+
+/**
+ * Which variant the page shows: its pid, and its selected value in every
+ * swatch row ("Dark Gray, 40 mm"). Flipkart titles often leave the colour out,
+ * so this is what tells two variants apart.
+ */
+export function describeFlipkartPage(html: string): { pageProductId?: string; variantLabel?: string } {
+  const pageProductId = PAGE_FSN.exec(html)?.[1];
+  if (!pageProductId) return {};
+  const selected = swatchNames(html).get(pageProductId);
+  return selected?.length ? { pageProductId, variantLabel: selected.join(', ') } : { pageProductId };
+}
+
+/**
  * The product's other variants, from the swatches on its page (colour,
  * storage, size…). Each swatch links to its variant's page; the page itself
  * carries no prices for them.
+ *
+ * A page links only one step away in each row (other colours in this size,
+ * other sizes in this colour). Further combinations are found from those
+ * variants' own pages when they are looked up.
  */
 export function extractFlipkartVariants(html: string, current: ProductIdentity): VariantRef[] {
-  const names = new Map<string, string>();
-  for (const [, pid, title] of html.matchAll(SWATCH_NAME)) {
-    const name = decodeJsonString(title ?? '').trim();
-    if (pid && name && !names.has(pid)) names.set(pid, name);
-  }
+  const names = swatchNames(html);
 
   // The variant being viewed has a swatch too; it is not "another" variant.
   const seen = new Set([current.externalProductId]);
@@ -102,7 +130,7 @@ export function extractFlipkartVariants(html: string, current: ProductIdentity):
     variants.push({
       externalProductId: identity.externalProductId,
       canonicalUrl: identity.canonicalUrl,
-      label: names.get(identity.externalProductId) ?? identity.externalProductId,
+      label: names.get(identity.externalProductId)?.[0] ?? identity.externalProductId,
     });
   }
   return variants;
@@ -212,6 +240,7 @@ export class FlipkartPublicPageProvider implements ProductDataProvider {
       price,
       ...(bestOffer ? { bestOffer } : {}),
       variants: extractFlipkartVariants(res.body, identity),
+      ...describeFlipkartPage(res.body),
       currency: structured?.currency ?? meta.currency ?? detectCurrency(priceText ?? '₹'),
       availability,
       source: this.source,

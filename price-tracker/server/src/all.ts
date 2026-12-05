@@ -18,9 +18,10 @@ import { closeWhatsAppBridge } from './services/whatsapp/bridge';
 import { startWhatsAppOwner } from './services/whatsapp/owner';
 import { createNotificationWorker } from './workers/notificationWorker';
 import { createPriceWorker } from './workers/priceWorker';
+import { createVariantWorker } from './workers/variantWorker';
 
 /**
- * All-in-one process: API, price + notification workers, the WhatsApp owner,
+ * All-in-one process: API, price, variant-lookup and notification workers, the WhatsApp owner,
  * the scheduler, and the built client — in one Node runtime.
  *
  * Meant for small single-host deployments (a phone running Termux) where four
@@ -97,6 +98,7 @@ async function main(): Promise<void> {
 
   const priceWorker = createPriceWorker();
   const notificationWorker = createNotificationWorker();
+  const variantWorker = createVariantWorker();
   const whatsappOwner = whatsappEnabled ? startWhatsAppOwner() : null;
   const stopScheduler = startScheduler();
 
@@ -118,7 +120,11 @@ async function main(): Promise<void> {
     for (const server of servers) server.close();
     stopScheduler();
     // `close()` waits for in-flight jobs so a restart never abandons a check.
-    await Promise.allSettled([priceWorker.close(), notificationWorker.close()]);
+    await Promise.allSettled([
+      priceWorker.close(),
+      notificationWorker.close(),
+      variantWorker.close(),
+    ]);
     // Closes the WhatsApp connection without unlinking it.
     await whatsappOwner?.stop();
     await Promise.allSettled([closeWhatsAppBridge(), closeQueues()]);

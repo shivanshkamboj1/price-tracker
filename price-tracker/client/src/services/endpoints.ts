@@ -56,6 +56,7 @@ function withDefaults(product: Product): Product {
     bestOfferPrice: product.bestOfferPrice ?? null,
     bestOfferLabel: product.bestOfferLabel ?? null,
     variants: product.variants ?? [],
+    variantLabel: product.variantLabel ?? null,
   };
 }
 
