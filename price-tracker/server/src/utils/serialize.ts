@@ -14,6 +14,26 @@ import { toMajor } from './money';
 const money = (minor: number | undefined | null): number | null =>
   minor === undefined || minor === null ? null : toMajor(minor);
 
+export interface VariantDto {
+  externalProductId: string;
+  /** What the marketplace calls it, e.g. "Black" or "Blue, 256 GB". */
+  label: string;
+  /** Full title, once the variant's own page has been read. */
+  title: string | null;
+  productUrl: string;
+  imageUrl: string | null;
+  price: number | null;
+  bestOfferPrice: number | null;
+  bestOfferLabel: string | null;
+  availability: string | null;
+  /** pending: not priced yet · priced: price below is from `checkedAt` · failed: see `lookupError`. */
+  status: 'pending' | 'priced' | 'failed';
+  checkedAt: string | null;
+  lookupError: string | null;
+  /** The user's own tracker for this variant, when they have one. */
+  trackedProductId: string | null;
+}
+
 export interface ProductDto {
   id: string;
   marketplace: string;
@@ -59,11 +79,16 @@ export interface ProductDto {
   /** Plain-language next step when checks have stopped. */
   guidance: string | null;
   comparisonGroup: string | null;
+  /** Other variants listed on the product's page, with their last looked-up prices. */
+  variants: VariantDto[];
   createdAt: string;
   updatedAt: string;
 }
 
-export function productToDto(product: IProduct): ProductDto {
+export function productToDto(
+  product: IProduct,
+  options: { trackedVariants?: Map<string, string> } = {},
+): ProductDto {
   const current = product.currentPrice ?? null;
   const difference = current === null ? null : current - product.targetPrice;
 
@@ -112,6 +137,21 @@ export function productToDto(product: IProduct): ProductDto {
         ? (failureGuidance(product.lastErrorKind) ?? null)
         : null,
     comparisonGroup: product.comparisonGroup ?? null,
+    variants: (product.variants ?? []).map((variant) => ({
+      externalProductId: variant.externalProductId,
+      label: variant.label,
+      title: variant.title ?? null,
+      productUrl: variant.productUrl,
+      imageUrl: variant.imageUrl ?? null,
+      price: money(variant.price),
+      bestOfferPrice: money(variant.bestOfferPrice),
+      bestOfferLabel: variant.bestOfferLabel ?? null,
+      availability: variant.availability ?? null,
+      status: variant.lookupError ? 'failed' : variant.checkedAt ? 'priced' : 'pending',
+      checkedAt: variant.checkedAt ? new Date(variant.checkedAt).toISOString() : null,
+      lookupError: variant.lookupError ?? null,
+      trackedProductId: options.trackedVariants?.get(variant.externalProductId) ?? null,
+    })),
     createdAt: product.createdAt.toISOString(),
     updatedAt: product.updatedAt.toISOString(),
   };

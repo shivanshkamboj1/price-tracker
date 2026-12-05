@@ -13,7 +13,7 @@ import { getLinkedWhatsAppAccount } from '../models/WhatsApp';
 import { AdapterError, describeError } from '../utils/errors';
 import { backoffMinutes, minutesFromNow, nextCheckDate } from '../utils/time';
 import { lockKeys, withLock } from '../utils/lock';
-import { enqueueNotification } from '../queues';
+import { enqueueNotification, enqueueVariantLookups } from '../queues';
 import { recordPricePoint } from './history.service';
 import {
   createPendingAlert,
@@ -22,6 +22,7 @@ import {
   resolveAlertSettings,
 } from './alert.service';
 import { getDecryptedSession } from './marketplaceSession.service';
+import { mergeVariants, pendingVariantIds } from './variantLookup.service';
 
 export interface CheckOptions {
   jobId: string;
@@ -202,6 +203,13 @@ async function applySuccess(
   const bestOffer = price !== null ? snapshot.bestOffer : undefined;
   product.bestOfferPrice = bestOffer?.price;
   product.bestOfferLabel = bestOffer?.label;
+  // The variant list comes from this page; their prices from their own pages,
+  // looked up separately below. An unchanged list is left untouched so this
+  // save cannot overwrite a lookup that finished while the check ran.
+  if (snapshot.variants) {
+    const merged = mergeVariants(product.toObject().variants, snapshot.variants);
+    if (merged) product.variants = merged;
+  }
 
   let priceChanged = false;
 
@@ -247,7 +255,27 @@ async function applySuccess(
 
   const alerted = await maybeRaiseAlert(product, price, snapshot, previous, log);
   await product.save();
+  await queueVariantLookups(product, log);
   return { priceChanged, alerted };
+}
+
+/** Queues a price lookup for each variant not priced yet. Never fails the check. */
+async function queueVariantLookups(product: ProductDocument, log: Logger): Promise<void> {
+  const pending = pendingVariantIds(product.variants);
+  if (pending.length === 0) return;
+  try {
+    await enqueueVariantLookups(
+      {
+        productId: product._id.toString(),
+        userId: product.userId.toString(),
+        marketplace: product.marketplace,
+      },
+      pending,
+    );
+    log.info({ variants: pending.length }, 'variant price lookups queued');
+  } catch (err) {
+    log.warn({ err }, 'could not queue variant price lookups');
+  }
 }
 
 async function maybeRaiseAlert(

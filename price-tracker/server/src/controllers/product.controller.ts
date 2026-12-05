@@ -5,6 +5,7 @@ import * as productService from '../services/product.service';
 import { getHistory, getStats, type HistoryRange } from '../services/history.service';
 import { compareProducts, listComparisonGroups } from '../services/dashboard.service';
 import { enqueuePriceCheck } from '../queues';
+import { refreshVariantPrices } from '../services/variantLookup.service';
 import { resolveProductUrl } from '../adapters/factory';
 import { asyncHandler, sendCreated, sendNoContent, sendOk } from '../utils/http';
 import { dashboardMoney, historyToDto, productToDto, statsToDto } from '../utils/serialize';
@@ -36,16 +37,23 @@ export const listProducts = asyncHandler(async (req: Request, res: Response) => 
 
   return sendOk(
     res,
-    items.map(productToDto),
+    items.map((item) => productToDto(item)),
     200,
     { total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) },
   );
 });
 
 export const getProduct = asyncHandler(async (req: Request, res: Response) => {
-  const product = await productService.getOwnedProduct(req.auth!.userId, req.params.id!);
-  const stats = await getStats(product._id.toString(), 'all');
-  return sendOk(res, { product: productToDto(product), stats: statsToDto(stats) });
+  const userId = req.auth!.userId;
+  const product = await productService.getOwnedProduct(userId, req.params.id!);
+  const [stats, tracked] = await Promise.all([
+    getStats(product._id.toString(), 'all'),
+    productService.trackedVariants(userId, product),
+  ]);
+  return sendOk(res, {
+    product: productToDto(product, { trackedVariants: tracked }),
+    stats: statsToDto(stats),
+  });
 });
 
 export const updateProduct = asyncHandler<{ id: string }, unknown, UpdateProductBody>(
@@ -70,15 +78,7 @@ export const deleteProduct = asyncHandler(async (req: Request, res: Response) =>
 export const checkNow = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.auth!.userId;
   const product = await productService.getOwnedProduct(userId, req.params.id!);
-
-  const budgetKey = `manual-check:${userId}:${Math.floor(Date.now() / 3_600_000)}`;
-  const used = await redis().incr(budgetKey);
-  if (used === 1) await redis().expire(budgetKey, 3600);
-  if (used > env.MANUAL_CHECK_LIMIT_PER_HOUR) {
-    throw rateLimited(
-      `You can request at most ${env.MANUAL_CHECK_LIMIT_PER_HOUR} manual checks per hour. Scheduled checks continue as normal.`,
-    );
-  }
+  const used = await spendManualCheck(userId);
 
   const jobId = await enqueuePriceCheck({
     productId: product._id.toString(),
@@ -89,6 +89,40 @@ export const checkNow = asyncHandler(async (req: Request, res: Response) => {
   });
 
   return sendOk(res, { queued: true, jobId, remainingThisHour: Math.max(0, env.MANUAL_CHECK_LIMIT_PER_HOUR - used) }, 202);
+});
+
+/**
+ * Counts one manual request against the user's hourly budget, shared by
+ * "check now" and "refresh variant prices". Returns how many were used.
+ */
+async function spendManualCheck(userId: string): Promise<number> {
+  const budgetKey = `manual-check:${userId}:${Math.floor(Date.now() / 3_600_000)}`;
+  const used = await redis().incr(budgetKey);
+  if (used === 1) await redis().expire(budgetKey, 3600);
+  if (used > env.MANUAL_CHECK_LIMIT_PER_HOUR) {
+    throw rateLimited(
+      `You can request at most ${env.MANUAL_CHECK_LIMIT_PER_HOUR} manual checks per hour. Scheduled checks continue as normal.`,
+    );
+  }
+  return used;
+}
+
+/**
+ * "Refresh variant prices": queues a fresh lookup of every variant. Like
+ * "check now" it only enqueues work and counts against the hourly budget.
+ */
+export const refreshVariants = asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.auth!.userId;
+  const product = await productService.getOwnedProduct(userId, req.params.id!);
+  if (!product.variants?.length) return sendOk(res, { queued: 0 }, 202);
+
+  const used = await spendManualCheck(userId);
+  const queued = await refreshVariantPrices(product._id.toString());
+  return sendOk(
+    res,
+    { queued, remainingThisHour: Math.max(0, env.MANUAL_CHECK_LIMIT_PER_HOUR - used) },
+    202,
+  );
 });
 
 export const getProductHistory = asyncHandler(async (req: Request, res: Response) => {

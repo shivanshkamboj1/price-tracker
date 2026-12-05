@@ -11,6 +11,7 @@ import { closeWhatsAppBridge } from './services/whatsapp/bridge';
 import { startWhatsAppOwner } from './services/whatsapp/owner';
 import { createNotificationWorker } from './workers/notificationWorker';
 import { createPriceWorker } from './workers/priceWorker';
+import { createVariantWorker } from './workers/variantWorker';
 
 /**
  * Worker process. Runs the price-check and notification workers, and — in
@@ -25,6 +26,7 @@ async function main(): Promise<void> {
 
   const priceWorker = createPriceWorker();
   const notificationWorker = createNotificationWorker();
+  const variantWorker = createVariantWorker();
   const whatsappOwner = whatsappEnabled ? startWhatsAppOwner() : null;
 
   logger.info(
@@ -35,7 +37,7 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     logger.info({ signal }, 'worker shutting down');
     // `close()` waits for in-flight jobs so a deploy never abandons a check.
-    await Promise.allSettled([priceWorker.close(), notificationWorker.close()]);
+    await Promise.allSettled([priceWorker.close(), notificationWorker.close(), variantWorker.close()]);
     // Closes the WhatsApp connection without unlinking, so another worker can take it over.
     await whatsappOwner?.stop();
     await Promise.allSettled([closeWhatsAppBridge(), closeQueues()]);

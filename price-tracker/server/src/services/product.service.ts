@@ -161,6 +161,28 @@ export async function getOwnedProduct(userId: string, productId: string): Promis
   return product;
 }
 
+/**
+ * Which of a product's variants the user already tracks, as variant id →
+ * their tracker's id, so the page can link to it instead of offering "Track".
+ */
+export async function trackedVariants(
+  userId: string,
+  product: Pick<IProduct, 'marketplace' | 'variants'>,
+): Promise<Map<string, string>> {
+  const ids = (product.variants ?? []).map((variant) => variant.externalProductId);
+  if (ids.length === 0) return new Map();
+
+  const rows = await Product.find({
+    userId,
+    marketplace: product.marketplace,
+    externalProductId: { $in: ids },
+    deletedAt: { $exists: false },
+  })
+    .select('_id externalProductId')
+    .lean<Array<Pick<IProduct, '_id' | 'externalProductId'>>>();
+  return new Map(rows.map((row) => [row.externalProductId, row._id.toString()]));
+}
+
 export async function listProducts(
   userId: string,
   query: ListProductsQuery,

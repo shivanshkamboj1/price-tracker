@@ -30,6 +30,7 @@ export type VariantLookupOutcome =
  * Folds the variants a check found into the stored list: keeps what was already
  * looked up for variants still listed, adds new ones, drops ones that are gone.
  * Returns null when the list is unchanged, so the caller can leave it alone.
+ * `stored` must be plain objects (a document's `toObject()`), not subdocuments.
  */
 export function mergeVariants(
   stored: IProductVariant[] | undefined,
@@ -41,7 +42,7 @@ export function mergeVariants(
   const merged = found.map((ref): IProductVariant => {
     const known = byId.get(ref.externalProductId);
     return known
-      ? { ...plain(known), label: ref.label, productUrl: ref.canonicalUrl }
+      ? { ...known, label: ref.label, productUrl: ref.canonicalUrl }
       : { externalProductId: ref.externalProductId, productUrl: ref.canonicalUrl, label: ref.label };
   });
 
@@ -54,15 +55,6 @@ export function mergeVariants(
         variant.productUrl === previous[i]!.productUrl,
     );
   return unchanged ? null : merged;
-}
-
-/** Mongoose subdocuments carry internals; spread only the stored fields. */
-function plain(variant: IProductVariant): IProductVariant {
-  const source =
-    typeof (variant as { toObject?: () => IProductVariant }).toObject === 'function'
-      ? (variant as unknown as { toObject: () => IProductVariant }).toObject()
-      : variant;
-  return { ...source };
 }
 
 /** Variants that have never been priced and have not failed: the ones to look up. */

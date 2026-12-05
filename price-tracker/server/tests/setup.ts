@@ -40,7 +40,9 @@ jest.mock('../src/queues', () => {
     priceCheckQueue: jest.fn(),
     notificationQueue: jest.fn(),
     whatsappQueue: jest.fn(),
+    variantLookupQueue: jest.fn(),
     enqueuePriceCheck: jest.fn(async () => 'test-job-id'),
+    enqueueVariantLookups: jest.fn(async (_data: unknown, ids: string[]) => ids.length),
     enqueueNotification: jest.fn(async () => 'test-notify-id'),
     closeQueues: jest.fn(async () => undefined),
   };

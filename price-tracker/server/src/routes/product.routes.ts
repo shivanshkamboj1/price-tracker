@@ -75,6 +75,14 @@ productRouter.post(
   controller.checkNow,
 );
 
+productRouter.post(
+  '/:id/variants/refresh',
+  manualCheckLimiter,
+  csrfProtection,
+  validate({ params: idParam }),
+  controller.refreshVariants,
+);
+
 productRouter.get(
   '/:id/history',
   validate({ params: idParam, query: historyQuerySchema }),
