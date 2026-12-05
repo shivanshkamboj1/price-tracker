@@ -17,7 +17,7 @@ export function formatMoney(value: number | null | undefined, currency = 'INR'):
 export function formatBestOffer(
   item: { bestOfferPrice: number | null; bestOfferLabel?: string | null; currency: string },
 ): string | null {
-  if (item.bestOfferPrice === null) return null;
+  if (item.bestOfferPrice === null || item.bestOfferPrice === undefined) return null;
   return `${formatMoney(item.bestOfferPrice, item.currency)} ${item.bestOfferLabel ?? 'with offers'}`;
 }
 

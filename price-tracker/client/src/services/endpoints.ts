@@ -46,10 +46,29 @@ export interface ProductListParams {
   sort?: string;
 }
 
-export const productApi = {
-  list: (params: ProductListParams = {}) => getPaged<Product>('/products', { params }),
+/**
+ * Fills in fields an older API does not send yet, so a client deployed ahead of
+ * its server shows less rather than crashing.
+ */
+function withDefaults(product: Product): Product {
+  return {
+    ...product,
+    bestOfferPrice: product.bestOfferPrice ?? null,
+    bestOfferLabel: product.bestOfferLabel ?? null,
+    variants: product.variants ?? [],
+  };
+}
 
-  get: (id: string) => get<{ product: Product; stats: PriceStats }>(`/products/${id}`),
+export const productApi = {
+  list: async (params: ProductListParams = {}) => {
+    const page = await getPaged<Product>('/products', { params });
+    return { ...page, items: page.items.map(withDefaults) };
+  },
+
+  get: async (id: string) => {
+    const result = await get<{ product: Product; stats: PriceStats }>(`/products/${id}`);
+    return { ...result, product: withDefaults(result.product) };
+  },
 
   create: (body: {
     productUrl: string;
@@ -60,15 +79,23 @@ export const productApi = {
     alertMode?: AlertMode;
     alertRules?: Partial<AlertRuleOverrides>;
     comparisonGroup?: string;
-  }) => post<{ product: Product; message: string }>('/products', body),
+  }) =>
+    post<{ product: Product; message: string }>('/products', body).then((result) => ({
+      ...result,
+      product: withDefaults(result.product),
+    })),
 
   preview: (productUrl: string) => post<UrlPreview>('/products/preview', { productUrl }),
 
   update: (id: string, body: Record<string, unknown>) =>
-    patch<{ product: Product }>(`/products/${id}`, body),
+    patch<{ product: Product }>(`/products/${id}`, body).then(({ product }) => ({
+      product: withDefaults(product),
+    })),
 
   updateSettings: (id: string, body: Record<string, unknown>) =>
-    patch<{ product: Product }>(`/products/${id}/settings`, body),
+    patch<{ product: Product }>(`/products/${id}/settings`, body).then(({ product }) => ({
+      product: withDefaults(product),
+    })),
 
   remove: (id: string) => del(`/products/${id}`),
 
@@ -84,7 +111,7 @@ export const productApi = {
   compare: (params: { ids?: string[]; group?: string }) =>
     get<ComparisonRow[]>('/products/compare', {
       params: { ids: params.ids?.join(','), group: params.group },
-    }),
+    }).then((rows) => rows.map((row) => ({ ...row, bestOfferPrice: row.bestOfferPrice ?? null }))),
 
   comparisonGroups: () => get<Array<{ group: string; count: number }>>('/products/comparison-groups'),
 };
@@ -166,6 +193,6 @@ export const userApi = {
 
 export const dashboardApi = {
   stats: () => get<DashboardStats>('/dashboard/stats'),
-  highlights: () => get<Product[]>('/dashboard/highlights'),
+  highlights: () => get<Product[]>('/dashboard/highlights').then((items) => items.map(withDefaults)),
   health: () => get<SystemHealth>('/system/health'),
 };

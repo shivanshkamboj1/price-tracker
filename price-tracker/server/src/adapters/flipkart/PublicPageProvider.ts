@@ -34,35 +34,28 @@ const PRICE_SELECTORS = ['div._30jeq3._16Jk6d', 'div._30jeq3', 'div._25b18c ._30
 const MRP_SELECTORS = ['div._3I9_wc._2p6lqe', 'div._3I9_wc'];
 const OUT_OF_STOCK_MARKERS = /sold out|out of stock|currently unavailable|coming soon/i;
 
-/** The page's pricing summary for the product: `{"fsp":…,"finalPrice":…,"mrp":…,"nepPrice":…}`. */
-const PRICING_SUMMARY = /"ppd":(\{[^{}]*\})/;
-/** The "Buy at ₹X" banner, as markup text or inside the page's JSON state. */
+/**
+ * The "Buy at ₹X" banner under the price. It is in the markup and again in the
+ * page's JSON state (`"collapseTitle":"Buy at ₹X"`); the first one on the page
+ * is the product's own.
+ */
 const BUY_AT_TEXT = /Buy at\s*(?:₹|&#8377;|\\u20b9|Rs\.?)\s*([\d,]+(?:\.\d{1,2})?)/i;
 
 /**
  * Flipkart's "Buy at ₹X" price: what the product costs once Flipkart applies
  * the best bank, payment and coupon offers it has for it. Flipkart works this
- * out itself (its "net effective price"), so we read it rather than add offers up.
+ * out itself, so we read the figure it shows rather than add offers up.
+ *
+ * The page state's `nepPrice` is deliberately not used: on some products it
+ * also counts the No Cost EMI benefit and comes out below the "Buy at" price
+ * (a laptop showing "Buy at ₹1,59,990" carried `nepPrice` 1,45,990).
  *
  * Exchange offers are not part of it. Returns null when there is no such price
  * or it does not beat the listed price.
  */
 export function extractFlipkartBestOffer(html: string, listedPrice: number): BestOffer | null {
-  let offerPrice: number | null = null;
-
-  const summary = PRICING_SUMMARY.exec(html)?.[1];
-  if (summary) {
-    try {
-      const nep = (JSON.parse(summary) as { nepPrice?: unknown }).nepPrice;
-      if (typeof nep === 'number' && nep > 0) offerPrice = parsePriceToMinor(nep);
-    } catch {
-      // Not the shape we expect; fall through to the banner text.
-    }
-  }
-  if (offerPrice === null) {
-    const banner = BUY_AT_TEXT.exec(html);
-    if (banner) offerPrice = parsePriceToMinor(banner[1]);
-  }
+  const banner = BUY_AT_TEXT.exec(html);
+  const offerPrice = banner ? parsePriceToMinor(banner[1]) : null;
 
   if (offerPrice === null || offerPrice >= listedPrice) return null;
   return { price: offerPrice, label: 'with offers' };
