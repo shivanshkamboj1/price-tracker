@@ -237,6 +237,16 @@ inline.
 
 `429` when the hourly budget is spent; scheduled checks continue regardless.
 
+### `POST /api/products/:id/variants/refresh`
+
+Queues a fresh price lookup of every variant in the product's `variants`,
+bypassing the response cache and clearing past lookup failures. Prices already
+shown stay until the new ones arrive. Counts against the same hourly budget as
+`/check`.
+
+`202` → `{ "queued": 3, "remainingThisHour": 18 }`, or `{ "queued": 0 }` when the
+product has no variants (nothing is spent).
+
 ### `GET /api/products/:id/history`
 
 Query: `range` = `24h` | `7d` | `30d` | `3m` | `all` (default `30d`).
@@ -487,6 +497,15 @@ Liveness probe: `{ "status": "ok", "uptime": 1204 }`.
   "guidance": null,                // plain-language next step when checks fail
 
   "comparisonGroup": null,
+  "variants": [
+    { "externalProductId": "B0CHX2WQLX", "label": "Black, 256 GB",
+      "title": "Apple iPhone 15 (256 GB) - Black", "productUrl": "https://www.amazon.in/dp/B0CHX2WQLX",
+      "imageUrl": "https://…", "price": 79900, "bestOfferPrice": null, "bestOfferLabel": null,
+      "availability": "in_stock",
+      "status": "priced",            // pending | priced | failed
+      "checkedAt": "…", "lookupError": null,
+      "trackedProductId": null }     // the user's own tracker for this variant, if any
+  ],
   "createdAt": "…", "updatedAt": "…"
 }
 ```
@@ -502,3 +521,13 @@ the card and order value, so they are not subtracted. `bestOfferLabel` completes
 the price, e.g. "with offers" or "with ₹100 coupon". Alerts compare
 `currentPrice`, not `bestOfferPrice`, against the target. The comparison
 endpoint returns `bestOfferPrice` and `bestOfferLabel` too.
+
+`variants` lists the product's other variants (colour, storage, size…) as its
+page shows them, up to 12. A page only prices the variant it shows, so each
+variant's price comes from a lookup of its own page: queued when the variant is
+first seen, run in the background, and only while price checks have used less
+than half the marketplace's per-minute request budget. Until then its `status`
+is `pending`; a lookup that keeps failing ends as `failed`, with the reason in
+`lookupError`. Variant prices are not refreshed by scheduled checks; use
+`POST /api/products/:id/variants/refresh`. Only `GET /api/products/:id` fills in
+`trackedProductId`; list responses leave it `null`.

@@ -12,6 +12,7 @@ import { useToast } from '../hooks/useToast';
 import { ApiError } from '../services/api';
 import { AlertRuleFields } from '../components/AlertRuleFields';
 import { ChannelPicker, useChannels } from '../components/ChannelPicker';
+import { VariantList } from '../components/VariantList';
 import { useAuth } from '../hooks/useAuth';
 import {
   CHECK_INTERVALS,
@@ -80,7 +81,15 @@ export function ProductDetailPage() {
     queryKey: ['product', id],
     queryFn: () => productApi.get(id),
     enabled: Boolean(id),
-    refetchInterval: 45_000,
+    // Faster while the first check or variant prices are still coming in.
+    refetchInterval: (query) => {
+      const product = query.state.data?.product;
+      const waiting =
+        product &&
+        ((product.currentPrice === null && product.status === 'active') ||
+          product.variants.some((v) => v.status === 'pending'));
+      return waiting ? 10_000 : 45_000;
+    },
   });
 
   const historyQuery = useQuery({
@@ -114,6 +123,22 @@ export function ProductDetailPage() {
     },
     onError: (error) =>
       toast(error instanceof ApiError ? error.message : 'Could not queue that check', 'error'),
+  });
+
+  const refreshVariantsMutation = useMutation({
+    mutationFn: () => productApi.refreshVariants(id),
+    onSuccess: (result) => {
+      toast(
+        result.queued > 0
+          ? `Refreshing ${result.queued} variant price${result.queued === 1 ? '' : 's'}. This can take a few minutes.`
+          : 'This product has no other variants.',
+        'success',
+      );
+      // Lookups finish one at a time; check back while they arrive.
+      for (const delay of [15_000, 60_000, 180_000]) window.setTimeout(invalidate, delay);
+    },
+    onError: (error) =>
+      toast(error instanceof ApiError ? error.message : 'Could not refresh variant prices', 'error'),
   });
 
   const deleteMutation = useMutation({
@@ -282,6 +307,12 @@ export function ProductDetailPage() {
           {smartRules ? ` · ${smartRules}` : ''}
         </p>
       </header>
+
+      <VariantList
+        product={product}
+        onRefresh={() => refreshVariantsMutation.mutate()}
+        refreshing={refreshVariantsMutation.isPending}
+      />
 
       <PriceChart
         points={history?.points ?? []}

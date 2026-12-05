@@ -75,6 +75,9 @@ export const productApi = {
   checkNow: (id: string) =>
     post<{ queued: boolean; jobId: string; remainingThisHour: number }>(`/products/${id}/check`),
 
+  refreshVariants: (id: string) =>
+    post<{ queued: number; remainingThisHour?: number }>(`/products/${id}/variants/refresh`),
+
   history: (id: string, range: HistoryRange) =>
     get<HistoryResponse>(`/products/${id}/history`, { params: { range } }),
 

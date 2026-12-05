@@ -63,6 +63,26 @@ export interface User {
   createdAt: string;
 }
 
+/** Another variant of a tracked product, priced from its own page. */
+export interface ProductVariant {
+  externalProductId: string;
+  /** What the marketplace calls it, e.g. "Black" or "Blue, 256 GB". */
+  label: string;
+  title: string | null;
+  productUrl: string;
+  imageUrl: string | null;
+  price: number | null;
+  bestOfferPrice: number | null;
+  bestOfferLabel: string | null;
+  availability: Availability | null;
+  /** pending: not priced yet · priced: has a price from `checkedAt` · failed: see `lookupError`. */
+  status: 'pending' | 'priced' | 'failed';
+  checkedAt: string | null;
+  lookupError: string | null;
+  /** The user's own tracker for this variant, when they have one. */
+  trackedProductId: string | null;
+}
+
 /** All money values from the API are in major units (rupees). */
 export interface Product {
   id: string;
@@ -102,6 +122,8 @@ export interface Product {
   errorMessage: string | null;
   guidance: string | null;
   comparisonGroup: string | null;
+  /** Other variants on the product's page; empty until the first check, or when there are none. */
+  variants: ProductVariant[];
   createdAt: string;
   updatedAt: string;
 }

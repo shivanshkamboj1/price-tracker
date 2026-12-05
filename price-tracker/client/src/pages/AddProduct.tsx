@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/Button';
 import { SelectInput, TextInput, Toggle } from '../components/Field';
 import { Banner } from '../components/Feedback';
@@ -28,6 +28,8 @@ interface AddProductForm {
 
 export function AddProductPage() {
   const navigate = useNavigate();
+  // "Track" on another product's variant opens this page with its link filled in.
+  const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [preview, setPreview] = useState<UrlPreview | null>(null);
@@ -49,7 +51,7 @@ export function AddProductPage() {
     formState: { errors, isSubmitting },
   } = useForm<AddProductForm>({
     defaultValues: {
-      productUrl: '',
+      productUrl: searchParams.get('url') ?? '',
       targetPrice: '',
       checkInterval: 360,
       nickname: '',
