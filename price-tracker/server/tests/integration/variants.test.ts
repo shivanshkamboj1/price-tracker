@@ -8,6 +8,7 @@ import { runVariantLookup } from '../../src/services/variantLookup.service';
 import { enqueueVariantLookups } from '../../src/queues';
 import { AdapterError } from '../../src/utils/errors';
 import * as factory from '../../src/adapters/factory';
+import { MAX_VARIANTS } from '../../src/config/constants';
 import type { ProductSnapshot, VariantRef } from '../../src/adapters/types';
 
 /** The adapter is stubbed: these tests cover storage, queuing and the API, not page parsing. */
@@ -122,6 +123,37 @@ describe('variants found by a price check', () => {
     expect(updated!.variants![0]).toMatchObject({ externalProductId: 'B0HHNKNT33', price: 27_900 });
     expect(enqueueVariantLookups).toHaveBeenCalledWith(expect.anything(), ['B0HHNPJFN8']);
   });
+
+  it('records which variant the product is, and its page id when that differs', async () => {
+    const product = await seed();
+    getProductDetails.mockResolvedValue(snapshot({ variantLabel: 'Black', pageProductId: 'B0PAGEPAGE' }));
+    await runPriceCheck(product._id.toString(), { jobId: 'a', trigger: 'scheduled' });
+
+    let updated = await Product.findById(product._id).lean();
+    expect(updated).toMatchObject({ variantLabel: 'Black', pageProductId: 'B0PAGEPAGE' });
+
+    getProductDetails.mockResolvedValue(snapshot({ variantLabel: 'Black', pageProductId: 'B0HHNTFNGR' }));
+    await runPriceCheck(product._id.toString(), { jobId: 'b', trigger: 'scheduled' });
+
+    updated = await Product.findById(product._id).lean();
+    expect(updated!.variantLabel).toBe('Black');
+    expect(updated!.pageProductId).toBeUndefined();
+  });
+
+  it("keeps variants found through another variant's page", async () => {
+    const product = await seed(undefined, {
+      variants: [
+        { externalProductId: 'B0HHNKNT33', productUrl: 'https://www.amazon.in/dp/B0HHNKNT33', label: 'White' },
+        { externalProductId: 'B0LINKED44', productUrl: 'https://www.amazon.in/dp/B0LINKED44', label: '44 mm', discovered: true },
+      ],
+    });
+    getProductDetails.mockResolvedValue(snapshot());
+
+    await runPriceCheck(product._id.toString(), { jobId: 'a', trigger: 'scheduled' });
+
+    const ids = (await Product.findById(product._id).lean())!.variants!.map((v) => v.externalProductId);
+    expect(ids).toEqual(['B0HHNKNT33', 'B0HHNPJFN8', 'B0LINKED44']);
+  });
 });
 
 describe('variant price lookup', () => {
@@ -189,6 +221,79 @@ describe('variant price lookup', () => {
     expect(await lookup(product, 'B0SOMETHIN')).toMatchObject({ result: 'skipped' });
     expect(getProductDetails).not.toHaveBeenCalled();
   });
+
+  it("records the variant's full name from its own page", async () => {
+    const product = await seedWithVariants();
+    getProductDetails.mockResolvedValue(snapshot({ variantLabel: 'White, 40 mm', variants: [] }));
+
+    await lookup(product, 'B0HHNKNT33');
+
+    expect((await Product.findById(product._id).lean())!.variants![0]).toMatchObject({
+      label: 'White',
+      pageLabel: 'White, 40 mm',
+    });
+  });
+
+  /**
+   * The product's page links one step away in each row: from Black 40 mm to
+   * White 40 mm and Black 44 mm. White 44 mm only appears on those pages.
+   */
+  it('adds the variants a variant page links to that the product does not have yet', async () => {
+    const product = await seed(undefined, {
+      pageProductId: 'B0BLACK40M',
+      variants: [
+        { externalProductId: 'B0WHITE40M', productUrl: 'https://www.amazon.in/dp/B0WHITE40M', label: 'White' },
+        { externalProductId: 'B0BLACK44M', productUrl: 'https://www.amazon.in/dp/B0BLACK44M', label: '44 mm' },
+      ],
+    });
+    getProductDetails.mockResolvedValue(
+      snapshot({
+        variantLabel: 'White, 40 mm',
+        variants: [
+          variant('B0BLACK40M', 'Black'), // the tracked product itself, by its page id
+          variant('B0HHNTFNGR', 'Black'), // the tracked product itself
+          variant('B0BLACK44M', '44 mm'), // already listed
+          variant('B0WHITE44M', '44 mm'),
+        ],
+      }),
+    );
+
+    await lookup(product, 'B0WHITE40M');
+
+    const stored = (await Product.findById(product._id).lean())!.variants!;
+    expect(stored.map((v) => v.externalProductId)).toEqual(['B0WHITE40M', 'B0BLACK44M', 'B0WHITE44M']);
+    expect(stored[2]).toEqual({
+      externalProductId: 'B0WHITE44M',
+      productUrl: 'https://www.amazon.in/dp/B0WHITE44M',
+      label: '44 mm',
+      discovered: true,
+    });
+    expect(enqueueVariantLookups).toHaveBeenCalledWith(
+      expect.objectContaining({ productId: product._id.toString(), marketplace: 'amazon_in' }),
+      ['B0WHITE44M'],
+    );
+
+    // A second page linking to the same variant does not add it twice.
+    jest.mocked(enqueueVariantLookups).mockClear();
+    await lookup(product, 'B0BLACK44M');
+    expect((await Product.findById(product._id).lean())!.variants).toHaveLength(3);
+    expect(enqueueVariantLookups).not.toHaveBeenCalled();
+  });
+
+  it(`stops adding linked variants at ${MAX_VARIANTS}`, async () => {
+    const full = Array.from({ length: MAX_VARIANTS }, (_, i) => ({
+      externalProductId: `B0FULL${String(i).padStart(4, '0')}`,
+      productUrl: `https://www.amazon.in/dp/B0FULL${String(i).padStart(4, '0')}`,
+      label: `Size ${i}`,
+    }));
+    const product = await seed(undefined, { variants: full });
+    getProductDetails.mockResolvedValue(snapshot({ variants: [variant('B0ONEMOREX', 'One more')] }));
+
+    expect(await lookup(product, 'B0FULL0000')).toMatchObject({ result: 'success' });
+
+    expect((await Product.findById(product._id).lean())!.variants).toHaveLength(MAX_VARIANTS);
+    expect(enqueueVariantLookups).not.toHaveBeenCalled();
+  });
 });
 
 describe('variants in the API', () => {
@@ -221,6 +326,7 @@ describe('variants in the API', () => {
 
     const response = await client.agent.get(`/api/products/${product._id}`).expect(200);
 
+    expect(response.body.data.product.variantLabel).toBeNull();
     expect(response.body.data.product.variants).toEqual([
       expect.objectContaining({
         externalProductId: 'B0HHNKNT33',
@@ -238,6 +344,25 @@ describe('variants in the API', () => {
         trackedProductId: null,
       }),
     ]);
+  });
+
+  it("names each variant by its full combination once known, and the product's own", async () => {
+    const product = await seed(client.userId, {
+      variantLabel: 'Black, 40 mm',
+      variants: [
+        { externalProductId: 'B0WHITE40M', productUrl: 'https://www.amazon.in/dp/B0WHITE40M', label: 'White', pageLabel: 'White, 40 mm', checkedAt: new Date() },
+        { externalProductId: 'B0WHITE44M', productUrl: 'https://www.amazon.in/dp/B0WHITE44M', label: '44 mm', discovered: true },
+      ],
+    });
+
+    const response = await client.agent.get(`/api/products/${product._id}`).expect(200);
+
+    expect(response.body.data.product.variantLabel).toBe('Black, 40 mm');
+    expect(response.body.data.product.variants.map((v: { label: string }) => v.label)).toEqual([
+      'White, 40 mm',
+      '44 mm',
+    ]);
+    expect(response.body.data.product.variants[1]).not.toHaveProperty('discovered');
   });
 
   it('queues a fresh lookup of every variant on refresh and clears past failures', async () => {

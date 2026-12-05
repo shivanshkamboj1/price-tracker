@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { Product, ProductVariant } from '../types';
 import { formatBestOffer, formatMoney, relativeTime } from '../utils/format';
+import { variantNames } from '../utils/variants';
 import { AvailabilityBadge } from './Badge';
 import { Button, Spinner } from './Button';
 
@@ -63,6 +64,7 @@ export function VariantList({ product, onRefresh, refreshing }: VariantListProps
   const { variants } = product;
   if (variants.length === 0) return null;
 
+  const names = variantNames(product);
   const pending = variants.filter((v) => v.status === 'pending').length;
   const checked = variants.reduce<string | null>(
     (latest, v) => (v.checkedAt && (!latest || v.checkedAt > latest) ? v.checkedAt : latest),
@@ -108,7 +110,9 @@ export function VariantList({ product, onRefresh, refreshing }: VariantListProps
             {variants.map((variant) => (
               <tr key={variant.externalProductId} className="border-t border-line align-top">
                 <td className="max-w-xs py-3 pr-4">
-                  <span className="block font-medium text-ink">{variant.label}</span>
+                  <span className="block font-medium text-ink">
+                    {names.get(variant.externalProductId) ?? variant.label}
+                  </span>
                   {variant.title && (
                     <span className="block truncate text-xs text-muted" title={variant.title}>
                       {variant.title}
@@ -132,7 +136,7 @@ export function VariantList({ product, onRefresh, refreshing }: VariantListProps
                     ) : (
                       <Link
                         to={`/products/add?url=${encodeURIComponent(variant.productUrl)}`}
-                        aria-label={`Track ${variant.label}`}
+                        aria-label={`Track ${names.get(variant.externalProductId) ?? variant.label}`}
                       >
                         <Button size="sm" variant="secondary">
                           Track
@@ -143,7 +147,7 @@ export function VariantList({ product, onRefresh, refreshing }: VariantListProps
                       href={variant.productUrl}
                       target="_blank"
                       rel="noreferrer noopener"
-                      aria-label={`Open ${variant.label} on ${product.marketplace === 'amazon_in' ? 'Amazon' : 'Flipkart'}`}
+                      aria-label={`Open ${names.get(variant.externalProductId) ?? variant.label} on ${product.marketplace === 'amazon_in' ? 'Amazon' : 'Flipkart'}`}
                       className="inline-flex h-8 items-center rounded-lg px-2 text-xs font-medium text-brand hover:underline"
                     >
                       View ↗
